@@ -115,7 +115,16 @@ async def agent_socket(
             device.id, hello.status.value, hello.agent_version,
             hello.lan_address, hello.lan_port, machine_id=hello.machine_id,
         )
-        manager.register(device.id, ws)
+        # the public IP decides LAN eligibility: two agents behind the same
+        # NAT (office / hotspot) share it. Render proxies the socket, so the
+        # real client address rides in x-forwarded-for.
+        public_ip = (ws.headers.get("x-forwarded-for") or "").split(",")[0].strip() \
+            or (ws.client.host if ws.client else "")
+        manager.register(device.id, ws, meta={
+            "public_ip": public_ip,
+            "lan_address": hello.lan_address,
+            "lan_port": hello.lan_port,
+        })
         await ws.send_text(_env(MessageType.PONG, {"session": "ready"}))
         log.info("device %s connected (%s)", device.id, device.name)
         await log_activity(store, device.owner_id, "device.online",
@@ -156,6 +165,9 @@ async def agent_socket(
                 MessageType.TRANSFER_ABORT,
             ):
                 await transfers.route(env, raw)
+            elif env.type is MessageType.LAN_PROGRESS:
+                from app.services import lan_transfers
+                lan_transfers.progress(env.payload)
             elif env.type is MessageType.SYNC_EVENT:
                 # relay to every other participant device in the session
                 for p in await store.get_sync_participants(env.payload["session_id"]):

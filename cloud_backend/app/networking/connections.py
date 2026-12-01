@@ -13,15 +13,22 @@ from fastapi import WebSocket
 class ConnectionManager:
     def __init__(self) -> None:
         self._sockets: dict[str, WebSocket] = {}
+        self._meta: dict[str, dict] = {}
 
-    def register(self, device_id: str, ws: WebSocket) -> None:
+    def register(self, device_id: str, ws: WebSocket, meta: dict | None = None) -> None:
         self._sockets[device_id] = ws
+        self._meta[device_id] = meta or {}
 
     def unregister(self, device_id: str) -> None:
         self._sockets.pop(device_id, None)
+        self._meta.pop(device_id, None)
 
     def is_connected(self, device_id: str) -> bool:
         return device_id in self._sockets
+
+    def meta(self, device_id: str) -> dict:
+        """Live connection facts — public_ip, lan_address, lan_port."""
+        return self._meta.get(device_id, {})
 
     async def send(self, device_id: str, text: str) -> bool:
         ws = self._sockets.get(device_id)

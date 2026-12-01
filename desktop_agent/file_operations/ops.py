@@ -194,14 +194,11 @@ def _zip_dir(root: Path, dest: Path) -> None:
                     continue
 
 
-async def op_download_file(ctx: AgentContext, args: dict) -> dict:
-    from protocol import Envelope, MessageType, TransferBegin, TransferChunk, TransferEnd
-
-    transfer_id = args["transfer_id"]
-    path = ctx.check_path(args["path"])
+async def _transferable_source(ctx: AgentContext, transfer_id: str, path: Path):
+    """Resolve a file/folder for sending — folders become a zip in the data
+    dir. Returns (src_file, download_name, tmp_zip_or_None)."""
     src, name, tmp = path, path.name, None
     if path.is_dir():
-        # folders transfer as a zip built in the agent's data dir
         base = ctx.data_dir if ctx.data_dir and ctx.data_dir.is_dir() \
             else Path(tempfile.gettempdir())
         tmp = base / f".netsync-{transfer_id}.zip"
@@ -213,6 +210,15 @@ async def op_download_file(ctx: AgentContext, args: dict) -> dict:
         src, name = tmp, f"{path.name}.zip"
     if not src.is_file():
         raise OpDenied("not a file or folder")
+    return src, name, tmp
+
+
+async def op_download_file(ctx: AgentContext, args: dict) -> dict:
+    from protocol import Envelope, MessageType, TransferBegin, TransferChunk, TransferEnd
+
+    transfer_id = args["transfer_id"]
+    path = ctx.check_path(args["path"])
+    src, name, tmp = await _transferable_source(ctx, transfer_id, path)
 
     try:
         # pre-hash so BEGIN announces the real digest (verified by receiver)
@@ -429,6 +435,48 @@ async def op_convert_document(ctx: AgentContext, args: dict) -> dict:
             "size": target.stat().st_size}
 
 
+# ── LAN-direct transfers ─────────────────────────────────────────────────────
+
+async def op_lan_receive(ctx: AgentContext, args: dict) -> dict:
+    """Register a single-use receive token for an inbound LAN push. The
+    cloud issues the token to both agents; without it a random LAN peer
+    cannot drop files on this machine."""
+    lan = getattr(ctx, "lan", None)
+    if lan is None or lan.port is None:
+        raise OpDenied("LAN listener unavailable on this machine")
+    # the receiver's WSS send is captured so progress can reach the cloud
+    lan.expect(args["transfer_id"], args["token"], send=ctx.send)
+    return {"port": lan.port, "ok": True}
+
+
+async def op_lan_push(ctx: AgentContext, args: dict) -> dict:
+    """Push a local file/folder straight to a nearby agent over the LAN —
+    the bytes never touch the internet."""
+    from networking.lan import push_file
+
+    transfer_id = args["transfer_id"]
+    path = ctx.check_path(args["path"])
+    src, name, tmp = await _transferable_source(ctx, transfer_id, path)
+    hosts = [h for h in args.get("hosts") or [] if isinstance(h, str) and h]
+    if not hosts:
+        raise OpDenied("no receiver address")
+    try:
+        result = await push_file(
+            hosts, int(args["port"]), args["token"], transfer_id, src,
+        )
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+    st = ctx.transfer_state(transfer_id)
+    st.name = name
+    st.size = result["sent"]
+    st.received = result["sent"]
+    st.direction = "out"
+    st.dest = Path(result.get("written", "") or "")
+    ctx.note_transfer(st, ok=True)
+    return {"sent": result["sent"], "sha256": result["sha256"], "name": name}
+
+
 def _update_index_path(ctx: AgentContext, old: Path, new: Path) -> None:
     ctx.conn.execute(
         "UPDATE files SET rel_path = ?, name = ? WHERE name = ? AND deleted = 0",
@@ -449,4 +497,6 @@ HANDLERS: dict[str, Callable[[AgentContext, dict], Awaitable[dict]]] = {
     "send_file": op_send_file,
     "sys_info": op_sys_info,
     "convert_document": op_convert_document,
+    "lan_receive": op_lan_receive,
+    "lan_push": op_lan_push,
 }

@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import random
+from pathlib import Path
 
 import httpx
 import websockets
@@ -179,11 +180,16 @@ async def run_session(
     conn=None,
     on_status=None,
     machine_id: str = "",
+    lan=None,
 ) -> None:
     """One connection attempt: hello → message loop. Raises on failure;
     the caller (run_forever) owns retry/backoff policy."""
     url = ws_url_for(coordinator_url)
     _notify(on_status, "connecting")
+    lan_ip = None
+    if lan is not None and lan.port is not None:
+        from networking.lan import primary_ipv4
+        lan_ip = primary_ipv4()
     async with websockets.connect(url, max_size=10 * 1024 * 1024) as ws:
         hello = Envelope(
             type=MessageType.AGENT_HELLO,
@@ -193,6 +199,8 @@ async def run_session(
                 agent_version=agent_version,
                 status=status,
                 machine_id=machine_id or None,
+                lan_address=lan_ip,
+                lan_port=lan.port if lan is not None else None,
             ).model_dump(),
         )
         await ws.send(hello.model_dump_json())
@@ -215,6 +223,7 @@ async def run_session(
             from file_operations.ops import AgentContext, HANDLERS
             from synchronization.sync_engine import SYNC_HANDLERS, SyncEngine
             ctx = AgentContext(conn, ws.send)
+            ctx.lan = lan
             ctx.sync = SyncEngine(ctx, device_id)
             HANDLERS.update(SYNC_HANDLERS)
             HANDLERS.update(FOLDER_HANDLERS)
@@ -258,29 +267,46 @@ async def run_forever(
     urls = [coordinator_url] if isinstance(coordinator_url, str) else list(coordinator_url)
     delays = backoff_delays()
     idx = 0
-    while True:
-        url = urls[idx % len(urls)]
-        try:
-            await run_session(
-                url, device_id, credential, agent_version,
-                conn=conn, on_status=on_status, machine_id=machine_id,
-            )
-        except (asyncio.CancelledError, CredentialRejected) as exc:
-            if isinstance(exc, CredentialRejected):
-                log.error("coordinator rejected this device: %s", exc)
-                _notify(on_status, "rejected", str(exc))
-            raise
-        except Exception as exc:
-            delay = next(delays)
-            if len(urls) > 1:
-                idx += 1
-                log.warning("%s unreachable (%s); trying %s in %.0fs",
-                            url, exc, urls[idx % len(urls)], delay)
+    # the LAN listener lives outside the reconnect loop so its port stays
+    # stable across dropped sessions — the cloud re-learns it in every hello
+    lan = None
+    if conn is not None:
+        from networking.lan import LanServer
+        db_file = conn.execute("PRAGMA database_list").fetchone()["file"]
+        if db_file:
+            lan = LanServer(Path(db_file).parent)
+            try:
+                await lan.start()
+            except Exception:
+                log.exception("LAN listener failed to start")
+                lan = None
+    try:
+        while True:
+            url = urls[idx % len(urls)]
+            try:
+                await run_session(
+                    url, device_id, credential, agent_version,
+                    conn=conn, on_status=on_status, machine_id=machine_id, lan=lan,
+                )
+            except (asyncio.CancelledError, CredentialRejected) as exc:
+                if isinstance(exc, CredentialRejected):
+                    log.error("coordinator rejected this device: %s", exc)
+                    _notify(on_status, "rejected", str(exc))
+                raise
+            except Exception as exc:
+                delay = next(delays)
+                if len(urls) > 1:
+                    idx += 1
+                    log.warning("%s unreachable (%s); trying %s in %.0fs",
+                                url, exc, urls[idx % len(urls)], delay)
+                else:
+                    log.warning("connection lost (%s); retrying in %.0fs", exc, delay)
+                _notify(on_status, "offline", str(exc))
+                await asyncio.sleep(delay)
             else:
-                log.warning("connection lost (%s); retrying in %.0fs", exc, delay)
-            _notify(on_status, "offline", str(exc))
-            await asyncio.sleep(delay)
-        else:
-            _notify(on_status, "offline")
-            idx = 0                      # back to primary on next connect
-            delays = backoff_delays()    # clean disconnect: reset backoff
+                _notify(on_status, "offline")
+                idx = 0                      # back to primary on next connect
+                delays = backoff_delays()    # clean disconnect: reset backoff
+    finally:
+        if lan is not None:
+            await lan.close()

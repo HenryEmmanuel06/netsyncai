@@ -415,6 +415,59 @@ function FilesInner() {
 
   async function download(e: RemoteFileEntry) {
     if (!picker || !token) return;
+    // LAN-direct first: if one of the user's own computers is online on the
+    // same network as the target, the file goes machine-to-machine — no
+    // internet data spent on either side. Any failure falls back to relay.
+    try {
+      const r = await apiFetch<{
+        mode: string; transfer_id?: string; name?: string; receiver_device?: string;
+      }>(`/api/v1/devices/${picker.deviceId}/lan-download`, token, {
+        method: "POST", body: JSON.stringify({ path: e.path ?? e.rel_path }),
+      });
+      if (r.mode === "lan" && r.transfer_id) {
+        trackLanTransfer(r.transfer_id, e, r.receiver_device ?? "your PC");
+        return;
+      }
+    } catch { /* orchestration unavailable — the relay path below still works */ }
+    await relayDownload(e);
+  }
+
+  /** Watch a machine-to-machine transfer the cloud is orchestrating; the
+   * bytes never touch this browser. If the LAN handshake fails before any
+   * bytes move, silently fall back to the normal relay download. */
+  async function trackLanTransfer(transferId: string, e: RemoteFileEntry, receiverName: string) {
+    const t = transfers.begin(
+      e.is_dir ? `${e.name}.zip` : e.name, e.size ?? 0, "down",
+      { lan: true, uncancellable: true });
+    const deadline = Date.now() + 3600_000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 1000));
+      let s: { status: string; received: number; size: number; error?: string; name?: string };
+      try {
+        s = await apiFetch(`/api/v1/lan-transfers/${transferId}`, token!);
+      } catch { continue; }   // transient poll failure — keep watching
+      if (s.size > 0) transfers.progress(t.id, s.received);
+      if (s.status === "done") {
+        transfers.progress(t.id, s.size || s.received);
+        transfers.finish(t.id);
+        setNotice(`${s.name ?? e.name} saved to ${receiverName}'s Downloads — direct transfer, no internet data used.`);
+        return;
+      }
+      if (s.status === "failed") {
+        if (!s.received) {
+          transfers.dismiss(t.id);
+          await relayDownload(e);
+        } else {
+          transfers.fail(t.id, s.error ?? "direct transfer failed");
+        }
+        return;
+      }
+    }
+    transfers.fail(t.id, "direct transfer timed out");
+  }
+
+  async function relayDownload(e: RemoteFileEntry) {
+    if (!picker || !token) return;
     const base = activeUrl();
     const t = transfers.begin(e.name, e.size ?? 0, "down");
     try {

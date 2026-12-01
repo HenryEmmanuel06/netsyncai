@@ -34,6 +34,8 @@ class MessageType(str, Enum):
     # sync (agent -> cloud -> peer agent)
     SYNC_EVENT = "sync.event"
     SYNC_REQUEST = "sync.request"
+    # LAN-direct transfer progress (agent -> cloud)
+    LAN_PROGRESS = "lan.progress"
     # bidirectional
     ERROR = "error"
     PING = "ping"
@@ -189,6 +191,7 @@ TOOL_NAMES: frozenset[str] = frozenset({
     "rename_file", "move_file", "copy_file", "delete_file", "create_folder",
     "convert_document", "start_sync", "pause_sync", "resume_sync",
     "stop_sync", "get_device_status", "get_transfer_status",
+    "lan_push", "lan_receive",
     # device-owner folder management (never exposed to the AI planner)
     "list_local_dirs", "list_folders", "add_folder", "remove_folder",
     "set_folder_access", "reindex_folder",
@@ -204,6 +207,6 @@ ToolName = Literal[
     "rename_file", "move_file", "copy_file", "delete_file", "create_folder",
     "convert_document", "start_sync", "pause_sync", "resume_sync",
     "stop_sync", "get_device_status", "get_transfer_status",
-    "list_local_dirs", "list_folders", "add_folder", "remove_folder",
+    "lan_push", "lan_receive", "list_local_dirs", "list_folders", "add_folder", "remove_folder",
     "set_folder_access", "reindex_folder",
 ]

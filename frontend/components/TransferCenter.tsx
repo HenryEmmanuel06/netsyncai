@@ -15,13 +15,16 @@ export interface Transfer {
   direction: "down" | "up";
   status: "active" | "done" | "error" | "cancelled";
   error?: string;
+  lan?: boolean;                      // direct device-to-device, no internet data
+  uncancellable?: boolean;            // LAN transfers can't be aborted client-side
 }
 
 interface Handle { id: number; signal: AbortSignal }
 
 interface Ctx {
   transfers: Transfer[];
-  begin: (name: string, size: number, direction: "down" | "up") => Handle;
+  begin: (name: string, size: number, direction: "down" | "up",
+          extra?: { lan?: boolean; uncancellable?: boolean }) => Handle;
   progress: (id: number, received: number) => void;
   finish: (id: number) => void;
   fail: (id: number, error?: string) => void;
@@ -53,12 +56,14 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     setTransfers((ts) => ts.filter((t) => t.id !== id));
   }, []);
 
-  const begin = useCallback((name: string, size: number, direction: "down" | "up"): Handle => {
+  const begin = useCallback((name: string, size: number, direction: "down" | "up",
+                             extra?: { lan?: boolean; uncancellable?: boolean }): Handle => {
     const id = nextId++;
     const controller = new AbortController();
     controllers.current.set(id, controller);
     setTransfers((ts) => [...ts.slice(-49), {
       id, name, size, direction, received: 0, status: "active",
+      lan: extra?.lan, uncancellable: extra?.uncancellable,
     }]);
     return { id, signal: controller.signal };
   }, []);
@@ -179,6 +184,12 @@ export function TransferRow({ t, onCancel, onDismiss }: {
         <Icon size={13} className={t.status === "active" ? "text-[var(--color-accent)]" : "text-[var(--color-text-dim)]"} />
         <FileIcon name={t.name} size={14} />
         <span className="min-w-0 flex-1 truncate text-xs font-medium">{t.name}</span>
+        {t.lan && (
+          <span className="shrink-0 rounded-full border border-[rgba(52,211,153,0.35)] bg-[rgba(52,211,153,0.1)] px-1.5 py-px text-[9px] font-semibold text-[var(--color-online)]"
+            title="Transferred directly between the two computers — no internet data used">
+            PC-to-PC
+          </span>
+        )}
         {t.status === "active" && (
           <span className="flex items-center gap-1 text-[10px] text-[var(--color-text-dim)]">
             {finishing ? (
@@ -189,12 +200,14 @@ export function TransferRow({ t, onCancel, onDismiss }: {
         {t.status === "done" && <Check size={13} className="text-[var(--color-online)]" />}
         {t.status === "error" && <span className="text-[10px] text-[var(--color-danger)]">failed</span>}
         {t.status === "cancelled" && <span className="text-[10px] text-[var(--color-text-dim)]">cancelled</span>}
-        <button
-          className="ml-1 rounded p-0.5 text-[var(--color-text-dim)] hover:text-[var(--color-text)]"
-          onClick={t.status === "active" ? onCancel : onDismiss}
-          title={t.status === "active" ? "Cancel" : "Dismiss"}>
-          <X size={12} />
-        </button>
+        {(t.status !== "active" || !t.uncancellable) && (
+          <button
+            className="ml-1 rounded p-0.5 text-[var(--color-text-dim)] hover:text-[var(--color-text)]"
+            onClick={t.status === "active" ? onCancel : onDismiss}
+            title={t.status === "active" ? "Cancel" : "Dismiss"}>
+            <X size={12} />
+          </button>
+        )}
       </div>
       {t.status === "active" && (
         <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[var(--color-surface-3)]">

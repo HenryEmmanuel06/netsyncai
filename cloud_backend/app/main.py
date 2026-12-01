@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import (
-    activity, ai, devices, files, folders, health, me, pairing, sharing, sync, ws_agent,
+    activity, ai, devices, files, folders, health, lan, me, pairing, sharing, sync, ws_agent,
 )
 from app.core.config import settings
 
@@ -50,6 +50,7 @@ app.include_router(health.router)
 app.include_router(devices.router, prefix="/api/v1")
 app.include_router(pairing.router, prefix="/api/v1")
 app.include_router(files.router, prefix="/api/v1")
+app.include_router(lan.router, prefix="/api/v1")
 app.include_router(sync.router, prefix="/api/v1")
 app.include_router(ai.router, prefix="/api/v1")
 app.include_router(sharing.router, prefix="/api/v1")
