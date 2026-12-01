@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, MouseEvent as ReactMouseEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -465,13 +466,51 @@ function FilesInner() {
     setTags((t) => ({ ...t, [p]: (t[p] ?? []).filter((x) => x !== tag) }));
   }
 
-  function entryMenu(e: RemoteFileEntry, p: string, dir: boolean, up = false) {
+  // the action menu is positioned fixed against the viewport: absolute
+  // positioning inside the scrollable entries card clipped it at container
+  // edges and let it overflow off-screen in grid view
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number; flip: boolean } | null>(null);
+
+  function toggleMenu(ev: ReactMouseEvent, p: string) {
+    ev.stopPropagation();
+    if (menu === p) { setMenu(null); return; }
+    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    const W = 208;           // w-52
+    const H = 290;           // tallest the menu can get (offline banner + all actions)
+    const x = Math.max(8, Math.min(r.right - W, window.innerWidth - W - 8));
+    const roomBelow = window.innerHeight - r.bottom - 14;
+    const flip = roomBelow < H && r.top > window.innerHeight / 2;
+    setMenuPos(flip
+      ? { x, y: window.innerHeight - r.top + 6, flip: true }
+      : { x, y: r.bottom + 6, flip: false });
+    setMenu(p);
+  }
+
+  // scrolling or resizing detaches a fixed menu from its button — close it
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const esc = (ev: KeyboardEvent) => { if (ev.key === "Escape") close(); };
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("keydown", esc);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [menu]);
+
+  function entryMenu(e: RemoteFileEntry, p: string, dir: boolean) {
+    if (!menuPos) return null;
     const item = "menu-item !gap-2.5 !py-2 [&>svg]:shrink-0 [&>svg]:text-[var(--color-text-dim)] hover:[&>svg]:text-[var(--color-text)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:!bg-transparent";
+    const pos: CSSProperties = menuPos.flip
+      ? { left: menuPos.x, bottom: menuPos.y }
+      : { left: menuPos.x, top: menuPos.y };
     return (
       <>
         <div className="fixed inset-0 z-20" onClick={() => setMenu(null)} />
-        <div className={`pop-in absolute right-0 z-30 w-52 overflow-hidden rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-2)] p-1.5 text-left shadow-[0_18px_48px_-10px_rgba(0,0,0,0.8)] ${
-          up ? "bottom-full mb-1.5" : "top-full mt-1.5"}`}>
+        <div style={pos} className="pop-in fixed z-30 max-h-[calc(100dvh-16px)] w-52 overflow-y-auto rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-2)] p-1.5 text-left shadow-[0_18px_48px_-10px_rgba(0,0,0,0.8)]">
           <div className="truncate px-2.5 pb-1.5 pt-1 text-[11px] font-medium text-[var(--color-text-faint)]" title={e.name}>
             {e.name}
           </div>
@@ -798,7 +837,7 @@ function FilesInner() {
           />
         ) : viewMode === "grid" ? (
           <div className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-3 xl:grid-cols-4">
-            {entries.map((e, i) => {
+            {entries.map((e) => {
               const p = e.path ?? e.rel_path;
               const dir = !!e.is_dir;
               return (
@@ -807,10 +846,9 @@ function FilesInner() {
                   <div className={`absolute right-1.5 top-1.5 ${menu === p ? "z-30" : "z-10"}`}>
                     <button aria-label="More actions"
                       className={`icon-btn !h-7 !w-7 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 ${menu === p ? "lg:!opacity-100" : ""}`}
-                      onClick={() => setMenu(menu === p ? null : p)}>
+                      onClick={(ev) => toggleMenu(ev, p)}>
                       <MoreHorizontal size={14} />
                     </button>
-                    {menu === p && entryMenu(e, p, dir, i >= 4 && i >= entries.length - 4)}
                   </div>
                   <button className="flex w-full flex-col items-center px-3 pb-3.5 pt-5"
                     onClick={() => dir ? open(e) : download(e)}>
@@ -843,7 +881,7 @@ function FilesInner() {
               </tr>
             </thead>
             <tbody>
-              {entries.map((e, i) => {
+              {entries.map((e) => {
                 const p = e.path ?? e.rel_path;
                 const t = tags[p] ?? [];
                 const dir = !!e.is_dir;
@@ -897,10 +935,9 @@ function FilesInner() {
                         <button aria-label="More actions"
                           className={`icon-btn !h-8 !w-8 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:focus:opacity-100 ${
                             active ? "lg:!opacity-100 !border-[rgba(139,92,246,0.5)] !text-[var(--color-text)]" : ""}`}
-                          onClick={() => setMenu(active ? null : p)}>
+                          onClick={(ev) => toggleMenu(ev, p)}>
                           <MoreHorizontal size={15} />
                         </button>
-                        {active && entryMenu(e, p, dir, i >= 3 && i >= entries.length - 3)}
                       </div>
                     </td>
                   </tr>
@@ -911,6 +948,15 @@ function FilesInner() {
         )}
         </div>
       </div>
+
+      {/* the entry action menu renders here at page level: it is positioned
+          fixed against the viewport so neither the scrollable entries card
+          nor the grid cards can clip it */}
+      {menu && (() => {
+        const e = entries.find((x) => (x.path ?? x.rel_path) === menu);
+        return e ? entryMenu(e, menu, !!e.is_dir) : null;
+      })()}
+
       {roots.length > 0 && (
         <div className="mt-5">
           <div className="mb-3 flex items-center gap-2">
