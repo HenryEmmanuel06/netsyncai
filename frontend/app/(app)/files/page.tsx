@@ -830,6 +830,10 @@ function FilesInner() {
         {loading ? (
           <div className="p-10 text-center"><Spinner /></div>
         ) : entries.length === 0 ? (
+          // at a device's root the entries list is always empty — the shared
+          // folders live in the cards below. Only claim "nothing shared" when
+          // there genuinely are no roots; otherwise point the user at them.
+          !picker || offline || searchMode || path || picker.shared || roots.length === 0 ? (
           <FilesEmpty
             kind={!picker ? "none" : offline ? "offline" : searchMode ? "search"
               : path || picker.shared ? "folder" : "unshared"}
@@ -839,6 +843,15 @@ function FilesInner() {
             onClearSearch={() => { setSearchMode(false); setSearchQ(""); if (picker) browse(picker.deviceId, path); }}
             onNewFolder={() => setMkdirOpen(true)}
           />
+          ) : (
+          <div className="flex items-center gap-2.5 px-5 py-6 text-sm text-[var(--color-text-dim)]">
+            <Folder size={15} className="shrink-0 text-[var(--color-text-faint)]" />
+            <span>
+              {roots.length === 1 ? "1 folder is" : `${roots.length} folders are`} shared
+              from this computer — {roots.length === 1 ? "open it" : "open one"} below.
+            </span>
+          </div>
+          )
         ) : viewMode === "grid" ? (
           <div className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-3 xl:grid-cols-4">
             {entries.map((e) => {
