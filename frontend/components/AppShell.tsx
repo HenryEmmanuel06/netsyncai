@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight, Bot, ChevronDown, FolderGit2, LayoutDashboard, MonitorSmartphone,
-  History, RefreshCw, Settings, ShieldCheck, LogOut, Boxes, Search, HardDrive,
+  History, RefreshCw, Settings, ShieldCheck, LogOut, Boxes, Search, HardDrive, Menu, X,
 } from "lucide-react";
 import { apiFetch, API_URL } from "@/lib/api";
 import { useAuth, type Auth } from "@/lib/useAuth";
@@ -62,9 +62,9 @@ function BackendBadge() {
     down: { label: "Backend unreachable", cls: "badge-red", dot: "bg-[var(--color-danger)]" },
   }[state];
   return (
-    <span className={`badge ${cfg.cls}`} title={`${API_URL}\n${state === "down" ? "The page will retry every 30s — the backend may be waking up." : ""}`}>
+    <span className={`badge ${cfg.cls}`} title={`${cfg.label}\n${API_URL}\n${state === "down" ? "The page will retry every 30s — the backend may be waking up." : ""}`}>
       <span className={`inline-block h-1.5 w-1.5 rounded-full ${cfg.dot} pulse-dot`} />
-      {cfg.label}
+      <span className="hidden sm:inline">{cfg.label}</span>
     </span>
   );
 }
@@ -126,6 +126,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [shared, setShared] = useState<SharedFolder[]>([]);
   const [counts, setCounts] = useState<{ sync: number; access: number }>({ sync: 0, access: 0 });
   const [menuOpen, setMenuOpen] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
   const [q, setQ] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -171,6 +172,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  // the drawer is a phone/tablet overlay — close it whenever we navigate
+  useEffect(() => { setNavOpen(false); }, [pathname]);
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setNavOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navOpen]);
+
   function submitSearch(e: React.FormEvent) {
     e.preventDefault();
     if (!q.trim()) return;
@@ -183,17 +193,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const CurrentIcon = current?.icon ?? Boxes;
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      <aside className="flex w-[244px] shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-sidebar)]">
-        <Link href="/dashboard" className="flex items-center gap-2.5 px-4 pb-4 pt-5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#a07bff] via-[#8b5cf6] to-[#ff8a5c] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_14px_-4px_rgba(139,92,246,0.7)]">
-            <Boxes size={17} className="text-white" />
-          </span>
-          <div className="leading-tight">
-            <div className="text-[15px] font-semibold tracking-tight">NetSync AI</div>
-            <div className="text-[10px] text-[var(--color-text-faint)]">Distributed file automation</div>
-          </div>
-        </Link>
+    <div className="flex h-[100dvh] overflow-hidden">
+      {navOpen && (
+        <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden"
+          onClick={() => setNavOpen(false)} />
+      )}
+      <aside className={`fixed inset-y-0 left-0 z-50 flex w-[272px] max-w-[85vw] shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-sidebar)] shadow-[16px_0_40px_-12px_rgba(0,0,0,0.6)] transition-transform duration-200 lg:static lg:z-auto lg:w-[244px] lg:translate-x-0 lg:shadow-none ${
+        navOpen ? "translate-x-0" : "-translate-x-full"}`}>
+        <div className="flex items-center pr-3">
+          <Link href="/dashboard" className="flex flex-1 items-center gap-2.5 px-4 pb-4 pt-5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#a07bff] via-[#8b5cf6] to-[#ff8a5c] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_14px_-4px_rgba(139,92,246,0.7)]">
+              <Boxes size={17} className="text-white" />
+            </span>
+            <div className="leading-tight">
+              <div className="text-[15px] font-semibold tracking-tight">NetSync AI</div>
+              <div className="text-[10px] text-[var(--color-text-faint)]">Distributed file automation</div>
+            </div>
+          </Link>
+          <button className="icon-btn !h-8 !w-8 lg:hidden" aria-label="Close menu"
+            onClick={() => setNavOpen(false)}>
+            <X size={15} />
+          </button>
+        </div>
 
         <form onSubmit={submitSearch} className="px-3">
           <label className="input flex cursor-text items-center gap-2 !rounded-lg !py-[7px] !text-[13px]">
@@ -267,20 +288,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="z-20 flex h-14 shrink-0 items-center justify-between border-b border-[var(--color-border)] bg-[rgba(17,17,19,0.8)] px-6 backdrop-blur-xl">
-          <div className="flex items-center gap-2.5 text-sm">
-            <CurrentIcon size={16} className="text-[var(--color-text-dim)]" />
-            <span className="font-medium">{current?.label ?? "NetSync AI"}</span>
+        <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border)] bg-[rgba(17,17,19,0.8)] px-3 backdrop-blur-xl sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5 text-sm">
+            <button className="icon-btn !h-9 !w-9 shrink-0 lg:hidden" aria-label="Open menu"
+              onClick={() => setNavOpen(true)}>
+              <Menu size={17} />
+            </button>
+            <CurrentIcon size={16} className="hidden shrink-0 text-[var(--color-text-dim)] sm:block" />
+            <span className="truncate font-medium">{current?.label ?? "NetSync AI"}</span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <BackendBadge />
             <div className="relative" ref={menuRef}>
               <button onClick={() => setMenuOpen((o) => !o)}
-                className="flex items-center gap-2 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] py-1 pl-1 pr-3 transition-colors hover:border-[var(--color-border-strong)]">
+                className="flex items-center gap-2 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] py-1 pl-1 pr-2 transition-colors hover:border-[var(--color-border-strong)] sm:pr-3">
                 <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-[#a07bff] to-[#7c4dff] text-[11px] font-bold text-white">
                   {initials(auth.email ?? "U")}
                 </span>
-                <span className="max-w-[160px] truncate text-[13px]">{auth.email?.split("@")[0] ?? ""}</span>
+                <span className="hidden max-w-[160px] truncate text-[13px] sm:inline">{auth.email?.split("@")[0] ?? ""}</span>
                 <ChevronDown size={13} className="text-[var(--color-text-dim)]" />
               </button>
               {menuOpen && (
@@ -298,7 +323,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
         <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-[1400px] p-6 lg:p-8">{children}</div>
+          <div className="mx-auto max-w-[1400px] p-4 sm:p-6 lg:p-8">{children}</div>
         </main>
       </div>
     </div>

@@ -4,7 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft, Check, ChevronDown, ChevronRight, CloudOff, Download, Eye, FileText, Folder,
-  FolderPlus, FolderX, HardDrive, LayoutGrid, List, Monitor, Pencil, Plus,
+  FolderPlus, FolderX, HardDrive, LayoutGrid, List, Monitor, MoreHorizontal, Pencil, Plus,
   Replace, Search, Tag, Trash2, Upload, X,
 } from "lucide-react";
 import { API_URL_BACKUP, activeUrl, apiFetch } from "@/lib/api";
@@ -378,43 +378,54 @@ function FilesInner() {
   }
 
   function entryMenu(e: RemoteFileEntry, p: string, dir: boolean, up = false) {
+    const item = "menu-item !gap-2.5 !py-2 [&>svg]:shrink-0 [&>svg]:text-[var(--color-text-dim)] hover:[&>svg]:text-[var(--color-text)]";
     return (
-      <div className={`card absolute right-0 z-20 w-40 p-1.5 !bg-[var(--color-surface-3)] !shadow-[0_16px_40px_-8px_rgba(0,0,0,0.75)] ${
-        up ? "bottom-full mb-1" : "top-full mt-1"}`}>
-        <button className="menu-item" onClick={() => { download(e); setMenu(null); }}>
-          <Download size={13} /> {dir ? "Download ZIP" : "Download"}
-        </button>
-        {!dir && /\.(docx?|odt|pptx?|xlsx?|txt|rtf)$/i.test(e.name) && (
-          <button className="menu-item" onClick={() => { convert(e); setMenu(null); }}>
-            <FileText size={13} /> Convert to PDF
+      <>
+        <div className="fixed inset-0 z-20" onClick={() => setMenu(null)} />
+        <div className={`pop-in absolute right-0 z-30 w-52 overflow-hidden rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-2)] p-1.5 text-left shadow-[0_18px_48px_-10px_rgba(0,0,0,0.8)] ${
+          up ? "bottom-full mb-1.5" : "top-full mt-1.5"}`}>
+          <div className="truncate px-2.5 pb-1.5 pt-1 text-[11px] font-medium text-[var(--color-text-faint)]" title={e.name}>
+            {e.name}
+          </div>
+          <button className={item} onClick={() => { download(e); setMenu(null); }}>
+            <Download size={14} /> {dir ? "Download as ZIP" : "Download"}
           </button>
-        )}
-        <button className="menu-item" onClick={() => { setTagEdit(e); setMenu(null); }}>
-          <Tag size={13} /> Add tag
-        </button>
-        {canWrite && (
-          <>
-            <button className="menu-item" onClick={() => { setRenaming(e); setRenameTo(e.name); setMenu(null); }}>
-              <Pencil size={13} /> Rename
+          {!dir && /\.(docx?|odt|pptx?|xlsx?|txt|rtf)$/i.test(e.name) && (
+            <button className={item} onClick={() => { convert(e); setMenu(null); }}>
+              <FileText size={14} /> Convert to PDF
             </button>
-            {!dir && (
-              <button className="menu-item" onClick={() => { setReplacing(e); replaceRef[0]?.click(); setMenu(null); }}>
-                <Replace size={13} /> Replace
+          )}
+          <button className={item} onClick={() => { setTagEdit(e); setNewTag(""); setMenu(null); }}>
+            <Tag size={14} /> Add tag
+          </button>
+          {canWrite && (
+            <>
+              <div className="my-1 h-px bg-[var(--color-border)]" />
+              <button className={item} onClick={() => { setRenaming(e); setRenameTo(e.name); setMenu(null); }}>
+                <Pencil size={14} /> Rename
               </button>
-            )}
-            <button className="menu-item text-[var(--color-danger)]" onClick={() => { setDeleting(e); setMenu(null); }}>
-              <Trash2 size={13} /> Delete
-            </button>
-          </>
-        )}
-      </div>
+              {!dir && (
+                <button className={item} onClick={() => { setReplacing(e); replaceRef[0]?.click(); setMenu(null); }}>
+                  <Replace size={14} /> Replace
+                </button>
+              )}
+              <div className="my-1 h-px bg-[var(--color-border)]" />
+              <button className={`${item} !text-[var(--color-danger)] hover:!bg-[rgba(248,113,113,0.1)] [&>svg]:!text-[var(--color-danger)]`}
+                onClick={() => { setDeleting(e); setMenu(null); }}>
+                <Trash2 size={14} /> Delete
+              </button>
+            </>
+          )}
+        </div>
+      </>
     );
   }
 
   const currentRoot = roots.find((r) => path.toLowerCase().startsWith(r.path.toLowerCase()));
+  // must be a real boolean — a bare `perms & 4` of 0 renders a literal "0" in JSX
   const canWrite = !picker?.shared
     ? currentRoot?.access === "readwrite"
-    : (picker.shared.permissions ?? 0) & 4;
+    : ((picker.shared.permissions ?? 0) & 4) !== 0;
 
   // ── device tree (left pane) ──
 
@@ -455,7 +466,7 @@ function FilesInner() {
         subtitle={picker ? `${picker.label}${picker.shared ? " · shared with you" : ""}` : "Browse, download and organize files on connected computers."}
         actions={
           <>
-            <Dropdown className="min-w-[220px]" align="right" value={selected} onChange={select}
+            <Dropdown className="w-full sm:w-auto sm:min-w-[220px]" align="right" value={selected} onChange={select}
               placeholder="Choose a computer…"
               options={pickers.map((p) => ({
                 value: p.id,
@@ -468,10 +479,10 @@ function FilesInner() {
               }))} />
             {canWrite && (
               <>
-                <button className="btn btn-ghost" onClick={() => setMkdirOpen(true)}>
+                <button className="btn btn-ghost flex-1 justify-center sm:flex-none" onClick={() => setMkdirOpen(true)}>
                   <FolderPlus size={14} /> New folder
                 </button>
-                <label className="btn btn-primary cursor-pointer">
+                <label className="btn btn-primary flex-1 cursor-pointer justify-center sm:flex-none">
                   {uploading ? <Spinner size={14} /> : <Upload size={14} />} Upload
                   <input type="file" multiple className="hidden"
                     ref={(el) => uploadRef[1](el)}
@@ -530,7 +541,7 @@ function FilesInner() {
           </nav>
         </div>
 
-        <form className="input flex w-full items-center gap-2 !py-[7px] sm:w-72"
+        <form className="input order-3 flex w-full items-center gap-2 !py-[7px] sm:order-2 sm:w-64 lg:w-72"
           onSubmit={(e) => { e.preventDefault(); if (searchQ.trim() && picker) { setSearchMode(true); search(picker.deviceId, searchQ); } }}>
           <Search size={14} className="shrink-0 text-[var(--color-text-faint)]" />
           <input className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
@@ -547,7 +558,7 @@ function FilesInner() {
           ) : <kbd>Enter</kbd>}
         </form>
 
-        <div className="segmented !p-0.5">
+        <div className="segmented order-2 !p-0.5 sm:order-3">
           <button className={`tab !px-2 !py-1.5 ${viewMode === "grid" ? "tab-active" : ""}`}
             title="Grid view" onClick={() => setViewMode("grid")}>
             <LayoutGrid size={14} />
@@ -647,7 +658,7 @@ function FilesInner() {
           )}
         </div>
 
-        <div className="card max-h-[calc(100vh-15.5rem)] min-h-[260px] overflow-y-auto">
+        <div className="card min-h-[260px] lg:max-h-[calc(100dvh-15.5rem)] lg:overflow-y-auto">
         {loading ? (
           <div className="p-10 text-center"><Spinner /></div>
         ) : entries.length === 0 ? (
@@ -663,9 +674,12 @@ function FilesInner() {
               return (
                 <div key={p}
                   className="group relative overflow-visible rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-all hover:border-[var(--color-border-strong)] hover:shadow-[0_8px_24px_-12px_rgba(0,0,0,0.7)]">
-                  <div className="absolute right-1.5 top-1.5 z-10">
-                    <button className="icon-btn !h-7 !w-7 opacity-0 transition-opacity group-hover:opacity-100"
-                      onClick={() => setMenu(menu === p ? null : p)}>···</button>
+                  <div className={`absolute right-1.5 top-1.5 ${menu === p ? "z-30" : "z-10"}`}>
+                    <button aria-label="More actions"
+                      className={`icon-btn !h-7 !w-7 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 ${menu === p ? "lg:!opacity-100" : ""}`}
+                      onClick={() => setMenu(menu === p ? null : p)}>
+                      <MoreHorizontal size={14} />
+                    </button>
                     {menu === p && entryMenu(e, p, dir, i >= 4 && i >= entries.length - 4)}
                   </div>
                   <button className="flex w-full flex-col items-center px-3 pb-3.5 pt-5"
@@ -688,14 +702,14 @@ function FilesInner() {
             })}
           </div>
         ) : (
-          <table className="w-full text-sm">
+          <table className="w-full table-fixed text-sm">
             <thead className="sticky top-0 z-10">
-              <tr className="bg-[var(--color-surface-2)] text-left text-xs text-[var(--color-text-dim)] shadow-[0_1px_0_var(--color-border)]">
-                <th className="px-4 py-2.5 font-medium">Name</th>
-                <th className="hidden px-4 py-2.5 font-medium md:table-cell">Tags</th>
-                <th className="px-4 py-2.5 font-medium">Size</th>
-                <th className="hidden px-4 py-2.5 font-medium md:table-cell">Modified</th>
-                <th className="px-4 py-2.5" />
+              <tr className="bg-[var(--color-surface-2)] text-left text-[11px] font-medium uppercase tracking-wider text-[var(--color-text-faint)] shadow-[0_1px_0_var(--color-border)]">
+                <th className="px-3 py-2.5 font-medium sm:px-4">Name</th>
+                <th className="hidden w-[24%] px-4 py-2.5 font-medium xl:table-cell">Tags</th>
+                <th className="hidden w-24 px-4 py-2.5 font-medium md:table-cell">Size</th>
+                <th className="hidden w-44 px-4 py-2.5 font-medium md:table-cell">Modified</th>
+                <th className="w-14 px-3 py-2.5"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -703,40 +717,60 @@ function FilesInner() {
                 const p = e.path ?? e.rel_path;
                 const t = tags[p] ?? [];
                 const dir = !!e.is_dir;
+                const active = menu === p;
                 return (
-                  <tr key={p} className="group border-t border-[var(--color-border)] hover:bg-[var(--color-surface-2)]">
-                    <td className="px-4 py-2.5">
-                      <button className="flex items-center gap-2.5 text-left"
-                        onClick={() => dir ? open(e) : download(e)} disabled={!dir && false}>
-                        <FileIcon name={e.name} isDir={dir} />
-                        <span className="truncate">{e.name}</span>
+                  <tr key={p} className={`group border-t border-[var(--color-border)] transition-colors hover:bg-[var(--color-surface-2)] ${
+                    active ? "bg-[var(--color-surface-2)]" : ""}`}>
+                    <td className="px-3 py-2.5 sm:px-4">
+                      <button className="flex w-full min-w-0 items-center gap-3 text-left"
+                        onClick={() => dir ? open(e) : download(e)} title={e.name}>
+                        <span className="shrink-0"><FileIcon name={e.name} isDir={dir} /></span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-medium text-[var(--color-text)]">{e.name}</span>
+                          {/* phones/tablets: the hidden columns collapse into a meta line */}
+                          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--color-text-faint)] md:hidden">
+                            <span className="shrink-0">{dir ? "Folder" : formatBytes(e.size ?? 0)}</span>
+                            {e.mtime ? <><span>·</span><span className="truncate">{formatDate(e.mtime)}</span></> : null}
+                          </span>
+                          {t.length > 0 && (
+                            <span className="mt-1 flex flex-wrap gap-1 xl:hidden">
+                              {t.slice(0, 3).map((tag) => <span key={tag} className="chip"><Tag size={9} /> {tag}</span>)}
+                              {t.length > 3 && <span className="chip">+{t.length - 3}</span>}
+                            </span>
+                          )}
+                        </span>
                       </button>
                     </td>
-                    <td className="hidden px-4 py-2.5 md:table-cell">
+                    <td className="hidden px-4 py-2.5 xl:table-cell">
                       <div className="flex flex-wrap items-center gap-1">
                         {t.map((tag) => (
-                          <button key={tag} className="chip" title="Remove tag"
+                          <button key={tag} className="chip group/tag" title="Remove tag"
                             onClick={() => removeTag(p, tag)}>
-                            <Tag size={9} /> {tag} <X size={9} />
+                            <Tag size={9} /> {tag}
+                            <X size={9} className="opacity-50 group-hover/tag:opacity-100" />
                           </button>
                         ))}
-                        <button className="chip opacity-0 transition-opacity group-hover:opacity-100"
+                        <button className="chip !border-dashed !bg-transparent opacity-0 transition-opacity focus:opacity-100 group-hover:opacity-100"
                           title="Add tag" onClick={() => { setTagEdit(e); setNewTag(""); }}>
-                          <Plus size={10} /> tag
+                          <Plus size={10} /> Tag
                         </button>
                       </div>
                     </td>
-                    <td className="px-4 py-2.5 text-xs text-[var(--color-text-dim)]">
-                      {dir ? "—" : formatBytes(e.size ?? 0)}
+                    <td className="hidden whitespace-nowrap px-4 py-2.5 text-xs tabular-nums text-[var(--color-text-dim)] md:table-cell">
+                      {dir ? <span className="text-[var(--color-text-faint)]">—</span> : formatBytes(e.size ?? 0)}
                     </td>
-                    <td className="hidden px-4 py-2.5 text-xs text-[var(--color-text-dim)] md:table-cell">
-                      {formatDate(e.mtime)}
+                    <td className="hidden whitespace-nowrap px-4 py-2.5 text-xs tabular-nums text-[var(--color-text-dim)] md:table-cell">
+                      {e.mtime ? formatDate(e.mtime) : <span className="text-[var(--color-text-faint)]">—</span>}
                     </td>
-                    <td className="px-4 py-2.5">
-                      <div className="relative flex justify-end">
-                        <button className="btn btn-ghost !p-1.5 opacity-0 transition-opacity group-hover:opacity-100"
-                          onClick={() => setMenu(menu === p ? null : p)}>···</button>
-                        {menu === p && entryMenu(e, p, dir, i >= 3 && i >= entries.length - 3)}
+                    <td className="px-3 py-2.5">
+                      <div className={`relative flex justify-end ${active ? "z-30" : ""}`}>
+                        <button aria-label="More actions"
+                          className={`icon-btn !h-8 !w-8 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:focus:opacity-100 ${
+                            active ? "lg:!opacity-100 !border-[rgba(139,92,246,0.5)] !text-[var(--color-text)]" : ""}`}
+                          onClick={() => setMenu(active ? null : p)}>
+                          <MoreHorizontal size={15} />
+                        </button>
+                        {active && entryMenu(e, p, dir, i >= 3 && i >= entries.length - 3)}
                       </div>
                     </td>
                   </tr>

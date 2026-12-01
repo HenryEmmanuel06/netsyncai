@@ -173,12 +173,12 @@ export function PageHeader({ title, subtitle, actions }: {
   title: string; subtitle?: string; actions?: React.ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-3 sm:mb-6 sm:gap-4">
       <div className="min-w-0">
-        <h1 className="text-[1.6rem] font-semibold leading-tight tracking-[-0.02em]">{title}</h1>
-        {subtitle && <p className="mt-1.5 text-sm text-[var(--color-text-dim)]">{subtitle}</p>}
+        <h1 className="text-[1.35rem] font-semibold leading-tight tracking-[-0.02em] sm:text-[1.6rem]">{title}</h1>
+        {subtitle && <p className="mt-1.5 break-words text-sm text-[var(--color-text-dim)]">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">{actions}</div>}
     </div>
   );
 }
@@ -305,11 +305,11 @@ export function Modal({ title, subtitle, icon, onClose, children, footer, wide }
   }, [onClose]);
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-md sm:items-center sm:p-4"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div ref={ref}
-        className={`card pop-in flex max-h-[88vh] w-full flex-col overflow-hidden !rounded-2xl !shadow-[0_24px_60px_-12px_rgba(0,0,0,0.7)] ${wide ? "max-w-3xl" : "max-w-md"}`}>
+        className={`card pop-in flex max-h-[92dvh] w-full flex-col overflow-hidden !rounded-t-2xl !rounded-b-none sm:max-h-[88vh] sm:!rounded-b-2xl !shadow-[0_24px_60px_-12px_rgba(0,0,0,0.7)] ${wide ? "max-w-3xl" : "max-w-md"}`}>
         <div className="flex items-start gap-3 border-b border-[var(--color-border)] px-5 py-4">
           {icon && <IconTile size={36}>{icon}</IconTile>}
           <div className="min-w-0 flex-1">

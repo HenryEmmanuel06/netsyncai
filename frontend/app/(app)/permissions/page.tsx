@@ -650,25 +650,25 @@ export default function PermissionsPage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-[var(--color-surface-2)] text-left text-xs text-[var(--color-text-dim)]">
-                    <th className="px-4 py-2.5 font-medium">User</th>
-                    <th className="px-4 py-2.5 font-medium">Permission</th>
-                    <th className="px-4 py-2.5 font-medium">Can do</th>
-                    <th className="px-4 py-2.5" />
+                    <th className="px-3 py-2.5 font-medium sm:px-4">User</th>
+                    <th className="px-3 py-2.5 font-medium sm:px-4">Permission</th>
+                    <th className="hidden px-4 py-2.5 font-medium md:table-cell">Can do</th>
+                    <th className="px-2 py-2.5 sm:px-4" />
                   </tr>
                 </thead>
                 <tbody>
                   {grants.map((g) => (
                     <tr key={g.id} className="border-t border-[var(--color-border)]">
-                      <td className="px-4 py-3">
+                      <td className="px-3 py-3 sm:px-4">
                         <div className="flex items-center gap-2.5">
-                          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--color-surface-3)] text-xs font-bold">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-surface-3)] text-xs font-bold">
                             {initials(g.subject_user_id)}
                           </span>
-                          <span className="font-mono text-xs">{g.subject_user_id.slice(0, 8)}…</span>
+                          <span className="hidden font-mono text-xs sm:inline">{g.subject_user_id.slice(0, 8)}…</span>
                         </div>
                       </td>
-                      <td className="px-4 py-3">
-                        <Dropdown className="w-36 text-xs"
+                      <td className="px-3 py-3 sm:px-4">
+                        <Dropdown className="w-32 text-xs sm:w-36"
                           value={bitsToRole(g.permissions_granted)}
                           onChange={(v) => changeRole(g, v)}
                           options={ROLES.map((r) => ({
@@ -677,8 +677,8 @@ export default function PermissionsPage() {
                               || (sharedIsManager && r.key === "manager"),
                           }))} />
                       </td>
-                      <td className="px-4 py-3"><PermBadges bits={g.permissions_granted} /></td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="hidden px-4 py-3 md:table-cell"><PermBadges bits={g.permissions_granted} /></td>
+                      <td className="px-2 py-3 text-right sm:px-4">
                         <button className="btn btn-ghost !p-2 text-[var(--color-danger)]"
                           title="Remove access" onClick={() => revokeGrant(g)}>
                           <X size={13} />
