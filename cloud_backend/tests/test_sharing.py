@@ -209,3 +209,42 @@ async def test_path_outside_root_denied(client, auth_headers, other_auth_headers
 def _other_token():
     from tests.conftest import OTHER_USER, make_token
     return make_token(OTHER_USER)
+
+
+async def test_resharing_same_folder_reuses_record(client, auth_headers):
+    dev_id, folder_id = await _setup_share(client, auth_headers)
+    r = await client.post("/api/v1/sharing", headers=auth_headers, json={
+        "device_id": dev_id, "root_path": ROOT.upper() + "\\", "label": "Docs",
+    })
+    assert r.json()["id"] == folder_id
+    r = await client.get("/api/v1/sharing", headers=auth_headers)
+    assert len(r.json()["owned"]) == 1
+
+
+async def test_stop_sharing_hides_folder_even_with_duplicates(
+    client, auth_headers, other_auth_headers
+):
+    from app.api.deps import _memory_store as app_store
+    dev_id, folder_id = await _setup_share(client, auth_headers)
+    # a duplicate record left behind by an older backend, with its own grant
+    dup = await app_store.create_shared_folder(TEST_USER, dev_id, "Docs", ROOT)
+    for fid in (folder_id, dup["id"]):
+        await client.post(f"/api/v1/sharing/{fid}/grants", headers=auth_headers,
+                          json={"subject": OTHER_USER, "permissions": 3})
+    r = await client.get("/api/v1/sharing", headers=other_auth_headers)
+    assert len(r.json()["granted"]) == 1          # duplicates collapsed
+
+    r = await client.delete(f"/api/v1/sharing/{folder_id}", headers=auth_headers)
+    assert r.status_code == 204
+    r = await client.get("/api/v1/sharing", headers=other_auth_headers)
+    assert r.json()["granted"] == []               # gone despite the old grant
+
+
+async def test_granted_share_reports_device_presence(
+    client, auth_headers, other_auth_headers
+):
+    _, folder_id = await _setup_share(client, auth_headers)
+    await client.post(f"/api/v1/sharing/{folder_id}/grants", headers=auth_headers,
+                      json={"subject": OTHER_USER, "permissions": 3})
+    r = await client.get("/api/v1/sharing", headers=other_auth_headers)
+    assert r.json()["granted"][0]["device_online"] is False

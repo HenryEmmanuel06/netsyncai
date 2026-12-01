@@ -29,7 +29,8 @@ from app.schemas.sharing import (
     SharesResponse,
     ShareCreateRequest,
 )
-from app.services.reconcile import prune_ghost_shares
+from app.networking.connections import manager
+from app.services.reconcile import dedupe_shares, prune_ghost_shares
 from app.security.jwt import AuthContext
 from app.services.activity import log_activity
 from app.services.device_registry import DeviceNotFound, DeviceStore, GrantError
@@ -111,6 +112,12 @@ async def create_share(
         await store.get_device(auth.user_id, req.device_id)
     except DeviceNotFound:
         raise http_404("device not found")
+    # one record per folder — re-sharing returns the existing share so a
+    # later "stop sharing" can't leave a duplicate (and its grants) behind
+    root = _norm_path(req.root_path)
+    for s in await store.list_shares_owned(auth.user_id):
+        if s["device_id"] == req.device_id and _norm_path(s["root_path"]) == root:
+            return s
     share = await store.create_shared_folder(
         auth.user_id, req.device_id, req.label, req.root_path
     )
@@ -124,11 +131,15 @@ async def list_shares(
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
+    def live(rows: list[dict]) -> list[dict]:
+        return [{**s, "device_online": manager.is_connected(s["device_id"])}
+                for s in dedupe_shares(rows)]
+
     return SharesResponse(
-        owned=await prune_ghost_shares(
-            store, await store.list_shares_owned(auth.user_id)),
-        granted=await prune_ghost_shares(
-            store, await store.list_shares_granted(auth.user_id)),
+        owned=live(await prune_ghost_shares(
+            store, await store.list_shares_owned(auth.user_id))),
+        granted=live(await prune_ghost_shares(
+            store, await store.list_shares_granted(auth.user_id))),
     )
 
 
@@ -143,6 +154,11 @@ async def delete_share(
         await store.delete_share(auth.user_id, folder_id)
     except DeviceNotFound:
         raise http_404("share not found")
+    # stopping a share stops it everywhere: sweep any duplicate records of
+    # the same folder too, or their grants would keep it visible to others
+    if share:
+        await store.delete_shares_for_root(
+            auth.user_id, share["device_id"], share["root_path"])
     await log_activity(store, auth.user_id, "share.deleted",
                        device_id=share["device_id"] if share else None,
                        target=share["root_path"] if share else folder_id)

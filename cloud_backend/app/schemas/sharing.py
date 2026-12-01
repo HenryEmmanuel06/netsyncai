@@ -28,6 +28,8 @@ class SharedFolderResponse(BaseModel):
     created_at: datetime | str | None = None
     permissions: int | None = None   # set on granted-list entries
     grant_id: str | None = None
+    owner_email: str | None = None
+    device_online: bool | None = None   # live presence of the hosting device
 
 
 class GrantResponse(BaseModel):

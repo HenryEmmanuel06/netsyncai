@@ -22,6 +22,23 @@ def _norm(path: str) -> str:
     return path.replace("/", "\\").lower().rstrip("\\")
 
 
+def dedupe_shares(shares: list[dict]) -> list[dict]:
+    """Collapse duplicate share records for the same device+root into one.
+
+    Older backends inserted a new record every time a folder was shared, so
+    one folder could appear several times. Grants on the duplicates are
+    merged (permissions OR-ed) so nobody loses access they were given."""
+    out: dict[tuple[str, str], dict] = {}
+    for s in shares:
+        key = (s["device_id"], _norm(s.get("root_path", "")))
+        cur = out.get(key)
+        if cur is None:
+            out[key] = dict(s)
+        elif s.get("permissions") is not None:
+            cur["permissions"] = (cur.get("permissions") or 0) | s["permissions"]
+    return list(out.values())
+
+
 async def prune_ghost_shares(
     store: DeviceStore, shares: list[dict]
 ) -> list[dict]:

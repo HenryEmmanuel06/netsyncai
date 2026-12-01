@@ -62,6 +62,7 @@ export interface SharedFolder {
   permissions?: number;
   grant_id?: string;
   owner_email?: string | null;
+  device_online?: boolean | null;
 }
 
 export interface LocalDirEntry {

@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -40,9 +40,9 @@ const ACCESS_META: Record<string, { label: string; desc: string }> = {
 
 const FILE_ROOT_RE = /\.[A-Za-z0-9]{1,8}$/;
 
-function FilesEmpty({ kind, query, canWrite, onClearSearch, onNewFolder }: {
+function FilesEmpty({ kind, query, deviceName, canWrite, onClearSearch, onNewFolder }: {
   kind: "search" | "folder" | "unshared" | "offline" | "none";
-  query: string; canWrite: boolean;
+  query: string; deviceName?: string; canWrite: boolean;
   onClearSearch: () => void; onNewFolder: () => void;
 }) {
   const c = {
@@ -68,8 +68,8 @@ function FilesEmpty({ kind, query, canWrite, onClearSearch, onNewFolder }: {
     },
     offline: {
       icon: <CloudOff size={18} />,
-      title: "This computer is offline",
-      hint: "Its files will appear as soon as the NetSync agent on it reconnects.",
+      title: `${deviceName ?? "This computer"} is offline`,
+      hint: "Browsing, uploads and edits are paused. Files reappear here automatically as soon as the NetSync app on that computer reconnects.",
       action: null,
     },
     none: {
@@ -160,23 +160,59 @@ function FilesInner() {
     finally { setLoading(false); }
   }, [token]);
 
+  const loadPickers = useCallback(async (): Promise<Picker[] | null> => {
+    if (!token) return null;
+    const [devs, shares] = await Promise.all([
+      apiFetch<Device[]>("/api/v1/devices", token),
+      apiFetch<{ granted: SharedFolder[] }>("/api/v1/sharing", token),
+    ]).catch(() => [null, null] as const);
+    if (!devs || !shares) return null;   // keep the current list on a blip
+    const list: Picker[] = [
+      ...devs.filter((d) => !d.revoked_at).map((d) => ({
+        id: d.id, label: d.name, deviceId: d.id, status: d.status, startPath: "",
+      })),
+      ...(shares.granted ?? []).map((s) => ({
+        id: `shared:${s.id}`, label: `${s.label || basename(s.root_path)} — ${s.device_name}`,
+        deviceId: s.device_id, status: s.device_online ? "online" : "offline",
+        startPath: s.root_path, shared: s,
+      })),
+    ];
+    setPickers(list);
+    return list;
+  }, [token]);
+
+  // presence + revocations change under us: an owner can go offline or stop
+  // sharing while this page is open — refresh so neither goes unnoticed
+  useEffect(() => {
+    if (!token) return;
+    const t = setInterval(loadPickers, 20000);
+    return () => clearInterval(t);
+  }, [token, loadPickers]);
+
+  // the folder being viewed was unshared → drop it from view entirely
+  useEffect(() => {
+    if (!selected || pickers.length === 0 || pickers.some((p) => p.id === selected)) return;
+    setSelected(""); setEntries([]); setRoots([]); setPath(""); setSearchMode(false);
+    setError(null);
+    setNotice("That folder is no longer shared with you.");
+  }, [pickers, selected]);
+
+  // a colleague's computer came back online → reload what we were looking at
+  const prevStatus = useRef<string>("");
+  useEffect(() => {
+    if (!picker) return;
+    if (prevStatus.current === `${picker.id}:offline` && picker.status === "online") {
+      setError(null);
+      browse(picker.deviceId, path || picker.startPath);
+    }
+    prevStatus.current = `${picker.id}:${picker.status}`;
+  }, [picker?.id, picker?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!token) return;
     (async () => {
-      const [devs, shares] = await Promise.all([
-        apiFetch<Device[]>("/api/v1/devices", token),
-        apiFetch<{ granted: SharedFolder[] }>("/api/v1/sharing", token).catch(() => ({ owned: [], granted: [] })),
-      ]);
-      const list: Picker[] = [
-        ...devs.filter((d) => !d.revoked_at).map((d) => ({
-          id: d.id, label: d.name, deviceId: d.id, status: d.status, startPath: "",
-        })),
-        ...(shares.granted ?? []).map((s) => ({
-          id: `shared:${s.id}`, label: `${s.label || basename(s.root_path)} — ${s.device_name}`,
-          deviceId: s.device_id, status: "shared", startPath: s.root_path, shared: s,
-        })),
-      ];
-      setPickers(list);
+      const list = await loadPickers();
+      if (!list) return;
       const devParam = params.get("device");
       const pathParam = params.get("path");
       if (devParam) {
@@ -430,7 +466,7 @@ function FilesInner() {
   }
 
   function entryMenu(e: RemoteFileEntry, p: string, dir: boolean, up = false) {
-    const item = "menu-item !gap-2.5 !py-2 [&>svg]:shrink-0 [&>svg]:text-[var(--color-text-dim)] hover:[&>svg]:text-[var(--color-text)]";
+    const item = "menu-item !gap-2.5 !py-2 [&>svg]:shrink-0 [&>svg]:text-[var(--color-text-dim)] hover:[&>svg]:text-[var(--color-text)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:!bg-transparent";
     return (
       <>
         <div className="fixed inset-0 z-20" onClick={() => setMenu(null)} />
@@ -439,11 +475,16 @@ function FilesInner() {
           <div className="truncate px-2.5 pb-1.5 pt-1 text-[11px] font-medium text-[var(--color-text-faint)]" title={e.name}>
             {e.name}
           </div>
-          <button className={item} onClick={() => { download(e); setMenu(null); }}>
+          {offline && (
+            <div className="mx-1 mb-1 flex items-center gap-1.5 rounded-md bg-[rgba(251,191,36,0.08)] px-2 py-1.5 text-[11px] text-[var(--color-warn)]">
+              <CloudOff size={12} className="shrink-0" /> <span className="truncate">{offlineTip}</span>
+            </div>
+          )}
+          <button className={item} disabled={offline} onClick={() => { download(e); setMenu(null); }}>
             <Download size={14} /> {dir ? "Download as ZIP" : "Download"}
           </button>
           {!dir && /\.(docx?|odt|pptx?|xlsx?|txt|rtf)$/i.test(e.name) && (
-            <button className={item} onClick={() => { convert(e); setMenu(null); }}>
+            <button className={item} disabled={offline} onClick={() => { convert(e); setMenu(null); }}>
               <FileText size={14} /> Convert to PDF
             </button>
           )}
@@ -453,17 +494,17 @@ function FilesInner() {
           {canWrite && (
             <>
               <div className="my-1 h-px bg-[var(--color-border)]" />
-              <button className={item} onClick={() => { setRenaming(e); setRenameTo(e.name); setMenu(null); }}>
+              <button className={item} disabled={!canEdit} onClick={() => { setRenaming(e); setRenameTo(e.name); setMenu(null); }}>
                 <Pencil size={14} /> Rename
               </button>
               {!dir && (
-                <button className={item} onClick={() => { setReplacing(e); replaceRef[0]?.click(); setMenu(null); }}>
+                <button className={item} disabled={!canEdit} onClick={() => { setReplacing(e); replaceRef[0]?.click(); setMenu(null); }}>
                   <Replace size={14} /> Replace
                 </button>
               )}
               <div className="my-1 h-px bg-[var(--color-border)]" />
               <button className={`${item} !text-[var(--color-danger)] hover:!bg-[rgba(248,113,113,0.1)] [&>svg]:!text-[var(--color-danger)]`}
-                onClick={() => { setDeleting(e); setMenu(null); }}>
+                disabled={!canEdit} onClick={() => { setDeleting(e); setMenu(null); }}>
                 <Trash2 size={14} /> Delete
               </button>
             </>
@@ -478,6 +519,11 @@ function FilesInner() {
   const canWrite = !picker?.shared
     ? currentRoot?.access === "readwrite"
     : ((picker.shared.permissions ?? 0) & 4) !== 0;
+  // nothing can reach an offline computer — keep edit controls visible
+  // (so editors know they have the right) but disabled
+  const offline = !!picker && picker.status !== "online";
+  const canEdit = canWrite && !offline;
+  const offlineTip = `${picker?.shared?.device_name ?? picker?.label ?? "This computer"} is offline`;
 
   // ── device tree (left pane) ──
 
@@ -523,7 +569,9 @@ function FilesInner() {
               options={pickers.map((p) => ({
                 value: p.id,
                 label: p.shared ? (p.shared.label || basename(p.shared.root_path)) : p.label,
-                hint: p.shared ? p.shared.device_name : p.status === "online" ? "online" : "offline",
+                hint: p.shared
+                  ? `${p.shared.device_name}${p.status === "online" ? "" : " · offline"}`
+                  : p.status === "online" ? "online" : "offline",
                 group: p.shared ? "Shared with me" : "My computers",
                 icon: p.shared
                   ? <FolderArt size={16} tone="purple" />
@@ -531,12 +579,16 @@ function FilesInner() {
               }))} />
             {canWrite && (
               <>
-                <button className="btn btn-ghost flex-1 justify-center sm:flex-none" onClick={() => setMkdirOpen(true)}>
+                <button className="btn btn-ghost flex-1 justify-center sm:flex-none"
+                  disabled={offline} title={offline ? offlineTip : undefined}
+                  onClick={() => setMkdirOpen(true)}>
                   <FolderPlus size={14} /> New folder
                 </button>
-                <label className="btn btn-primary flex-1 cursor-pointer justify-center sm:flex-none">
+                <label aria-disabled={offline} title={offline ? offlineTip : undefined}
+                  className={`btn btn-primary flex-1 justify-center sm:flex-none ${
+                    offline ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}>
                   {uploading ? <Spinner size={14} /> : <Upload size={14} />} Upload
-                  <input type="file" multiple className="hidden"
+                  <input type="file" multiple className="hidden" disabled={offline}
                     ref={(el) => uploadRef[1](el)}
                     onChange={(e) => { doUpload(e.target.files); e.target.value = ""; }} />
                   <input type="file" className="hidden"
@@ -622,7 +674,7 @@ function FilesInner() {
         </div>
       </div>
 
-      {error && (
+      {error && !offline && (
         <div className="card mb-4 flex items-center gap-2 px-4 py-3 text-sm text-[var(--color-danger)]">
           <CloudOff size={15} /> {error}
         </div>
@@ -681,9 +733,12 @@ function FilesInner() {
               </div>
               {sharedGroups.map((g) => (
                 <div key={g.name}>
-                  <div className="flex items-center gap-1.5 px-2 py-1.5 text-sm">
+                  <div className="flex items-center gap-1.5 px-2 py-1.5 text-sm"
+                    title={g.items[0]?.status === "online" ? "Online" : "Offline"}>
                     <Monitor size={14} className="shrink-0 text-[var(--color-text-dim)]" />
-                    <span className="truncate font-medium">{g.name}</span>
+                    <span className="min-w-0 flex-1 truncate font-medium">{g.name}</span>
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      g.items[0]?.status === "online" ? "bg-[var(--color-online)]" : "bg-[var(--color-surface-3)]"}`} />
                   </div>
                   <div className="mb-1 ml-5 space-y-0.5 border-l border-[var(--color-border)] pl-2">
                     {g.items.map((p) => (
@@ -715,12 +770,11 @@ function FilesInner() {
           <div className="p-10 text-center"><Spinner /></div>
         ) : entries.length === 0 ? (
           <FilesEmpty
-            kind={searchMode ? "search" : path ? "folder"
-              : !picker ? "none"
-              : !picker.shared && picker.status !== "online" ? "offline"
-              : picker.shared ? "folder" : "unshared"}
+            kind={!picker ? "none" : offline ? "offline" : searchMode ? "search"
+              : path || picker.shared ? "folder" : "unshared"}
             query={searchQ}
-            canWrite={!!canWrite}
+            deviceName={picker?.shared?.device_name ?? picker?.label}
+            canWrite={canEdit}
             onClearSearch={() => { setSearchMode(false); setSearchQ(""); if (picker) browse(picker.deviceId, path); }}
             onNewFolder={() => setMkdirOpen(true)}
           />
