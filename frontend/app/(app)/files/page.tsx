@@ -547,10 +547,10 @@ function FilesInner() {
 
   // group colleague shares by their owning device for the tree
   const sharedGroups = useMemo(() => {
-    const g = new Map<string, { name: string; items: Picker[] }>();
+    const g = new Map<string, { deviceId: string; name: string; items: Picker[] }>();
     for (const p of pickers.filter((x) => x.shared)) {
       const cur = g.get(p.deviceId) ?? {
-        name: p.shared!.device_name, items: [],
+        deviceId: p.deviceId, name: p.shared!.device_name, items: [],
       };
       cur.items.push(p);
       g.set(p.deviceId, cur);
@@ -697,7 +697,11 @@ function FilesInner() {
                   className={`shrink-0 text-[var(--color-text-dim)] transition-transform ${expanded[p.id] ? "rotate-90" : ""}`} />
                 <Monitor size={14} className="shrink-0 text-[var(--color-text-dim)]" />
                 <span className="min-w-0 flex-1 truncate font-medium">{p.label}</span>
-                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${p.status === "online" ? "bg-[var(--color-online)]" : "bg-[var(--color-surface-3)]"}`} />
+                <span className={`flex shrink-0 items-center gap-1 text-[9px] font-semibold uppercase tracking-wide ${
+                  p.status === "online" ? "text-[var(--color-online)]" : "text-[var(--color-text-faint)]"}`}>
+                  <StatusDot status={p.status} />
+                  {p.status === "online" ? "Online" : "Offline"}
+                </span>
               </button>
               {expanded[p.id] && (
                 <div className="mb-1 ml-5 space-y-0.5 border-l border-[var(--color-border)] pl-2">
@@ -731,15 +735,27 @@ function FilesInner() {
               <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-dim)]">
                 Colleagues
               </div>
-              {sharedGroups.map((g) => (
-                <div key={g.name}>
-                  <div className="flex items-center gap-1.5 px-2 py-1.5 text-sm"
-                    title={g.items[0]?.status === "online" ? "Online" : "Offline"}>
+              {sharedGroups.map((g) => {
+                const key = `cg:${g.deviceId}`;
+                const open = expanded[key] ?? true;
+                const online = g.items[0]?.status === "online";
+                return (
+                <div key={g.deviceId}>
+                  <button
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-[var(--color-surface-2)]"
+                    title={`${g.name} is ${online ? "online" : "offline"} — click to ${open ? "collapse" : "expand"}`}
+                    onClick={() => setExpanded((e) => ({ ...e, [key]: !open }))}>
+                    <ChevronRight size={12}
+                      className={`shrink-0 text-[var(--color-text-dim)] transition-transform ${open ? "rotate-90" : ""}`} />
                     <Monitor size={14} className="shrink-0 text-[var(--color-text-dim)]" />
                     <span className="min-w-0 flex-1 truncate font-medium">{g.name}</span>
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      g.items[0]?.status === "online" ? "bg-[var(--color-online)]" : "bg-[var(--color-surface-3)]"}`} />
-                  </div>
+                    <span className={`flex shrink-0 items-center gap-1 text-[9px] font-semibold uppercase tracking-wide ${
+                      online ? "text-[var(--color-online)]" : "text-[var(--color-text-faint)]"}`}>
+                      <StatusDot status={online ? "online" : "offline"} />
+                      {online ? "Online" : "Offline"}
+                    </span>
+                  </button>
+                  {open && (
                   <div className="mb-1 ml-5 space-y-0.5 border-l border-[var(--color-border)] pl-2">
                     {g.items.map((p) => (
                       <button key={p.id}
@@ -754,8 +770,10 @@ function FilesInner() {
                       </button>
                     ))}
                   </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
           {pickers.length === 0 && (
