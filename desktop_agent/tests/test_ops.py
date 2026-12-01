@@ -297,3 +297,51 @@ async def test_convert_requires_write_access(ro_ctx, sample_tree):
         assert False
     except OpDenied:
         pass
+
+
+async def test_send_file_to_downloads_bypasses_roots(rw_ctx, tmp_path, monkeypatch):
+    """to_downloads: owner-initiated save-to-this-PC writes into the machine's
+    Downloads folder even though it is not an indexed/shared root."""
+    dl = tmp_path / "fake-downloads"
+    dl.mkdir()
+    monkeypatch.setattr("networking.lan.downloads_dir", lambda: dl)
+    payload = b"pc-to-pc relay payload"
+    digest = hashlib.sha256(payload).hexdigest()
+    state = rw_ctx.transfer_state("td1")
+
+    handler = asyncio.create_task(HANDLERS["send_file"](
+        rw_ctx, {"path": "report.zip", "name": "report.zip",
+                 "transfer_id": "td1", "to_downloads": True}
+    ))
+    await asyncio.sleep(0)
+    await state.queue.put(Envelope(
+        type=MessageType.TRANSFER_CHUNK,
+        payload={"transfer_id": "td1", "seq": 0,
+                 "data": base64.b64encode(payload).decode()},
+    ))
+    await state.queue.put(Envelope(
+        type=MessageType.TRANSFER_END,
+        payload={"transfer_id": "td1", "seq": 1, "sha256": digest},
+    ))
+    res = await handler
+    assert res["written"] == str(dl / "report.zip")
+    assert (dl / "report.zip").read_bytes() == payload
+
+
+async def test_download_file_marks_dest_device_for_agent_relay(rw_ctx, sample_tree, sent):
+    """download_file with dest_device: the TRANSFER_BEGIN meta names the
+    receiving device so the coordinator forwards chunks agent->agent."""
+    await HANDLERS["download_file"](rw_ctx, {
+        "path": str(sample_tree / "README.md"),
+        "transfer_id": "dd1", "dest_device": "receiver-device-42",
+    })
+    begin = next(m for m in sent.msgs if m.type is MessageType.TRANSFER_BEGIN)
+    assert begin.payload["meta"]["dest_device"] == "receiver-device-42"
+
+
+async def test_download_file_without_dest_device_has_empty_meta(rw_ctx, sample_tree, sent):
+    await HANDLERS["download_file"](rw_ctx, {
+        "path": str(sample_tree / "README.md"), "transfer_id": "dd2",
+    })
+    begin = next(m for m in sent.msgs if m.type is MessageType.TRANSFER_BEGIN)
+    assert not begin.payload.get("meta", {}).get("dest_device")

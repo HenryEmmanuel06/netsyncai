@@ -31,6 +31,7 @@ from app.orchestration.dispatcher import (
     CommandTimeout,
     DeviceOffline,
 )
+from app.networking import transfers
 from app.networking.connections import manager
 from app.protocol import PERM_DOWNLOAD
 from app.schemas.files import PathRequest
@@ -160,4 +161,148 @@ async def lan_transfer_status(
         "status": s["status"],
         "error": s["error"],
         "receiver_name": s["receiver_name"],
+        "mode": s.get("mode", "lan"),
     }
+
+
+# ── save-to-PC destinations & orchestration ─────────────────────────────────
+
+async def _receivers_for(device_id: str, auth: AuthContext, store: DeviceStore):
+    """The user's own online devices that could receive a file from
+    `device_id` — excluding the source itself, since a machine pulling its
+    own file back onto itself is meaningless. Each row carries whether the
+    direct LAN path is available right now."""
+    target_meta = manager.meta(device_id) if manager.is_connected(device_id) else {}
+    out = []
+    for dev in await store.list_devices(auth.user_id):
+        if dev.id == device_id or dev.revoked_at is not None:
+            continue
+        if not manager.is_connected(dev.id):
+            continue  # offline — can't receive either way
+        meta = manager.meta(dev.id)
+        lan = bool(
+            meta.get("lan_address") and meta.get("lan_port")
+            and target_meta.get("public_ip")
+            and meta.get("public_ip") == target_meta["public_ip"]
+        )
+        out.append({
+            "device_id": dev.id,
+            "name": dev.name,
+            "lan": lan,
+            "agent_version": dev.agent_version,
+        })
+    return out
+
+
+@router.get("/devices/{device_id}/download-destinations")
+@_map_errors
+async def download_destinations(
+    device_id: str,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    """Where a download could be saved: the user's online PCs, each flagged
+    with whether a direct LAN transfer (no internet data) is possible."""
+    return {"receivers": await _receivers_for(device_id, auth, store)}
+
+
+async def _relay_transfer(source_device: str, receiver_id: str, transfer_id: str,
+                          path: str, name: str) -> None:
+    """Agent→agent through the cloud relay: the receiver waits on send_file
+    while the source streams download_file with meta.dest_device set — the
+    coordinator forwards every chunk straight to the receiver's socket."""
+    try:
+        recv = asyncio.create_task(dispatcher.dispatch(
+            receiver_id, "send_file",
+            {"transfer_id": transfer_id, "path": name, "name": name,
+             "to_downloads": True},
+            timeout=LAN_PUSH_TIMEOUT))
+        send = asyncio.create_task(dispatcher.dispatch(
+            source_device, "download_file",
+            {"transfer_id": transfer_id, "path": path, "dest_device": receiver_id},
+            timeout=LAN_PUSH_TIMEOUT))
+        results = await asyncio.gather(recv, send, return_exceptions=True)
+        errors = [r for r in results if isinstance(r, Exception)]
+        if errors:
+            exc = errors[0]
+            lan_transfers.finish(transfer_id, ok=False,
+                                 error=getattr(exc, "error", str(exc)))
+        else:
+            lan_transfers.finish(transfer_id, ok=True)
+    except Exception as exc:  # pragma: no cover - defensive
+        log.exception("relay transfer task crashed")
+        lan_transfers.finish(transfer_id, ok=False, error=str(exc))
+    finally:
+        transfers.unlisten(transfer_id)
+
+
+class TransferToRequest(PathRequest):
+    receiver_device_id: str
+
+
+@router.post("/devices/{device_id}/transfer-to")
+@_map_errors
+async def transfer_to(
+    device_id: str,
+    body: TransferToRequest,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    """Save a remote file onto one of the user's own PCs. Direct LAN when
+    both ends share a network; otherwise the cloud relays agent→agent. The
+    file lands in the receiver's Downloads folder either way."""
+    await _authorize(device_id, auth, store, body.path, PERM_DOWNLOAD)
+
+    receivers = await _receivers_for(device_id, auth, store)
+    receiver = next((r for r in receivers if r["device_id"] == body.receiver_device_id), None)
+    if receiver is None:
+        raise http_404("receiver is not one of your online devices")
+
+    transfer_id = str(uuid.uuid4())
+    name = _basename(body.path)
+
+    if receiver["lan"]:
+        # direct machine-to-machine — same dance as lan-download
+        token = secrets.token_hex(32)
+        rmeta = manager.meta(receiver["device_id"])
+        try:
+            await dispatcher.dispatch(
+                receiver["device_id"], "lan_receive",
+                {"transfer_id": transfer_id, "token": token}, timeout=10,
+            )
+        except (CommandFailed, CommandTimeout, DeviceOffline):
+            receiver = {**receiver, "lan": False}   # fall through to relay
+        else:
+            lan_transfers.create(
+                transfer_id, auth.user_id, device_id, receiver["device_id"],
+                receiver["name"], body.path, name, mode="lan",
+            )
+            asyncio.create_task(_push_then_finish(device_id, {
+                "transfer_id": transfer_id,
+                "token": token,
+                "hosts": [rmeta["lan_address"]],
+                "port": rmeta["lan_port"],
+                "path": body.path,
+            }, transfer_id))
+            await log_activity(store, auth.user_id, "file.lan_download",
+                               device_id=device_id, target=body.path,
+                               metadata={"receiver": receiver["name"]})
+            return {"mode": "lan", "transfer_id": transfer_id, "name": name,
+                    "receiver_device": receiver["name"]}
+
+    # cloud relay agent→agent — the coordinator watches chunks for progress
+    lan_transfers.create(
+        transfer_id, auth.user_id, device_id, receiver["device_id"],
+        receiver["name"], body.path, name, mode="relay",
+    )
+    transfers.listen(
+        transfer_id,
+        lambda env: lan_transfers.observe(transfer_id, env.type.value, env.payload),
+    )
+    asyncio.create_task(_relay_transfer(
+        device_id, receiver["device_id"], transfer_id, body.path, name))
+    await log_activity(store, auth.user_id, "file.relay_download",
+                       device_id=device_id, target=body.path,
+                       metadata={"receiver": receiver["name"]})
+    return {"mode": "relay", "transfer_id": transfer_id, "name": name,
+            "receiver_device": receiver["name"]}

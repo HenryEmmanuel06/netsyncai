@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft, Check, ChevronDown, ChevronRight, CloudOff, Download, Eye, FileText, Folder,
-  FolderPlus, FolderX, HardDrive, LayoutGrid, List, Monitor, MoreHorizontal, Pencil, Plus,
+  FolderPlus, FolderX, HardDrive, LayoutGrid, List, Monitor, MonitorSmartphone, MoreHorizontal, Pencil, Plus,
   Replace, Search, Tag, Trash2, Upload, X,
 } from "lucide-react";
 import { API_URL_BACKUP, activeUrl, apiFetch } from "@/lib/api";
@@ -105,6 +105,10 @@ function FilesInner() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [savePicker, setSavePicker] = useState<{
+    entry: RemoteFileEntry;
+    receivers: { device_id: string; name: string; lan: boolean; agent_version?: string }[];
+  } | null>(null);
   const [searchQ, setSearchQ] = useState("");
   const [searchMode, setSearchMode] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
@@ -415,30 +419,47 @@ function FilesInner() {
 
   async function download(e: RemoteFileEntry) {
     if (!picker || !token) return;
-    // LAN-direct first: if one of the user's own computers is online on the
-    // same network as the target, the file goes machine-to-machine — no
-    // internet data spent on either side. Any failure falls back to relay.
+    // offer a save destination whenever one of the user's own PCs is online:
+    // the phone/browser itself, or straight onto a computer's Downloads.
+    // With no receiver PCs there's nothing to choose — browser download.
     try {
-      const r = await apiFetch<{
-        mode: string; transfer_id?: string; name?: string; receiver_device?: string;
-      }>(`/api/v1/devices/${picker.deviceId}/lan-download`, token, {
-        method: "POST", body: JSON.stringify({ path: e.path ?? e.rel_path }),
-      });
-      if (r.mode === "lan" && r.transfer_id) {
-        trackLanTransfer(r.transfer_id, e, r.receiver_device ?? "your PC");
+      const d = await apiFetch<{
+        receivers: { device_id: string; name: string; lan: boolean; agent_version?: string }[];
+      }>(`/api/v1/devices/${picker.deviceId}/download-destinations`, token);
+      if (d.receivers.length > 0) {
+        setSavePicker({ entry: e, receivers: d.receivers });
         return;
       }
-    } catch { /* orchestration unavailable — the relay path below still works */ }
+    } catch { /* destination lookup failed — the browser path still works */ }
     await relayDownload(e);
   }
 
+  /** Send the file straight to one of the user's PCs — direct LAN when the
+   * machines share a network, cloud relay otherwise. Either way the bytes
+   * never touch this browser. */
+  async function saveToPc(receiver: { device_id: string; name: string; lan: boolean }) {
+    if (!picker || !token || !savePicker) return;
+    const e = savePicker.entry;
+    setSavePicker(null);
+    try {
+      const r = await apiFetch<{ mode: string; transfer_id: string }>(
+        `/api/v1/devices/${picker.deviceId}/transfer-to`, token, {
+          method: "POST",
+          body: JSON.stringify({ path: e.path ?? e.rel_path, receiver_device_id: receiver.device_id }),
+        });
+      trackPcTransfer(r.transfer_id, e, receiver.name, r.mode === "lan");
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "transfer failed");
+    }
+  }
+
   /** Watch a machine-to-machine transfer the cloud is orchestrating; the
-   * bytes never touch this browser. If the LAN handshake fails before any
-   * bytes move, silently fall back to the normal relay download. */
-  async function trackLanTransfer(transferId: string, e: RemoteFileEntry, receiverName: string) {
+   * bytes never touch this browser. If the transfer fails before any bytes
+   * move, silently fall back to the normal browser download. */
+  async function trackPcTransfer(transferId: string, e: RemoteFileEntry, receiverName: string, lan: boolean) {
     const t = transfers.begin(
       e.is_dir ? `${e.name}.zip` : e.name, e.size ?? 0, "down",
-      { lan: true, uncancellable: true });
+      { lan, uncancellable: true });
     const deadline = Date.now() + 3600_000;
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 1000));
@@ -450,7 +471,8 @@ function FilesInner() {
       if (s.status === "done") {
         transfers.progress(t.id, s.size || s.received);
         transfers.finish(t.id);
-        setNotice(`${s.name ?? e.name} saved to ${receiverName}'s Downloads — direct transfer, no internet data used.`);
+        setNotice(`${s.name ?? e.name} saved to ${receiverName}'s Downloads${
+          lan ? " — direct transfer, no internet data used." : "."}`);
         return;
       }
       if (s.status === "failed") {
@@ -458,12 +480,12 @@ function FilesInner() {
           transfers.dismiss(t.id);
           await relayDownload(e);
         } else {
-          transfers.fail(t.id, s.error ?? "direct transfer failed");
+          transfers.fail(t.id, s.error ?? "transfer failed");
         }
         return;
       }
     }
-    transfers.fail(t.id, "direct transfer timed out");
+    transfers.fail(t.id, "transfer timed out");
   }
 
   async function relayDownload(e: RemoteFileEntry) {
@@ -1124,6 +1146,48 @@ function FilesInner() {
       )}
 
       {/* dialogs */}
+      {savePicker && (
+        <Modal title="Where should this file go?" onClose={() => setSavePicker(null)}>
+          <p className="mb-3 truncate text-xs text-[var(--color-text-dim)]">{savePicker.entry.name}</p>
+          <div className="space-y-2">
+            <button
+              className="flex w-full items-center gap-3 rounded-xl border border-[var(--color-border)] p-3 text-left transition-colors hover:border-[var(--color-accent)] hover:bg-[rgba(139,92,246,0.06)]"
+              onClick={() => { const e = savePicker.entry; setSavePicker(null); relayDownload(e); }}>
+              <Download size={17} className="shrink-0 text-[var(--color-text-dim)]" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-medium">This device</span>
+                <span className="block text-[11px] text-[var(--color-text-faint)]">
+                  Downloads through the cloud into this browser
+                </span>
+              </span>
+            </button>
+            {savePicker.receivers.map((r) => (
+              <button key={r.device_id}
+                className="flex w-full items-center gap-3 rounded-xl border border-[var(--color-border)] p-3 text-left transition-colors hover:border-[var(--color-accent)] hover:bg-[rgba(139,92,246,0.06)]"
+                onClick={() => saveToPc(r)}>
+                <MonitorSmartphone size={17} className="shrink-0 text-[var(--color-text-dim)]" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-medium">{r.name} → Downloads</span>
+                  {r.lan ? (
+                    <span className="block text-[11px] font-medium text-[var(--color-online)]">
+                      LAN connection detected — saves internet data
+                    </span>
+                  ) : (
+                    <span className="block text-[11px] text-[var(--color-text-faint)]">
+                      Via cloud — uses internet data on both ends
+                    </span>
+                  )}
+                </span>
+                {r.lan && (
+                  <span className="shrink-0 rounded-full border border-[rgba(52,211,153,0.35)] bg-[rgba(52,211,153,0.1)] px-1.5 py-px text-[9px] font-semibold text-[var(--color-online)]">
+                    PC-to-PC
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
       {tagEdit && (
         <Modal title="Add tag" onClose={() => setTagEdit(null)}>
           <p className="mb-3 truncate text-xs text-[var(--color-text-dim)]">{tagEdit.name}</p>

@@ -21,6 +21,7 @@ from app.protocol import (
 
 _queues: dict[str, asyncio.Queue] = {}
 _routes: dict[str, str] = {}   # transfer_id -> dest device_id (agent→agent)
+_listeners: dict[str, object] = {}   # transfer_id -> fn(env) progress observer
 CHUNK_SIZE = 64 * 1024
 
 
@@ -34,6 +35,16 @@ def unregister(transfer_id: str) -> None:
     _queues.pop(transfer_id, None)
 
 
+def listen(transfer_id: str, fn) -> None:
+    """Observe every envelope of a transfer without consuming it — used to
+    track progress of agent→agent relays (the bytes bypass the REST queues)."""
+    _listeners[transfer_id] = fn
+
+
+def unlisten(transfer_id: str) -> None:
+    _listeners.pop(transfer_id, None)
+
+
 async def route(env: Envelope, raw: str | None = None) -> None:
     """ws_agent feeds every TRANSFER_* envelope here.
 
@@ -45,6 +56,14 @@ async def route(env: Envelope, raw: str | None = None) -> None:
 
     payload = env.payload
     tid = payload.get("transfer_id")
+    listener = _listeners.get(tid)
+    if listener is not None:
+        try:
+            listener(env)
+        except Exception:
+            pass  # a broken observer must never break a transfer
+        if env.type in (MessageType.TRANSFER_END, MessageType.TRANSFER_ABORT):
+            _listeners.pop(tid, None)
     if env.type is MessageType.TRANSFER_BEGIN:
         dest = payload.get("meta", {}).get("dest_device")
         if dest:

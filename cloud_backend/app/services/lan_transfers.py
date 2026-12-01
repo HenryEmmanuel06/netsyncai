@@ -28,7 +28,7 @@ def _purge() -> None:
 
 
 def create(transfer_id: str, user_id: str, device_id: str, receiver_device_id: str,
-           receiver_name: str, path: str, name: str) -> dict:
+           receiver_name: str, path: str, name: str, mode: str = "lan") -> dict:
     _purge()
     _sessions[transfer_id] = {
         "transfer_id": transfer_id,
@@ -38,6 +38,7 @@ def create(transfer_id: str, user_id: str, device_id: str, receiver_device_id: s
         "receiver_name": receiver_name,
         "path": path,
         "name": name,
+        "mode": mode,              # "lan" (direct) or "relay" (through the cloud)
         "size": 0,
         "received": 0,
         "status": "starting",      # starting → active → done | failed
@@ -45,6 +46,22 @@ def create(transfer_id: str, user_id: str, device_id: str, receiver_device_id: s
         "created": time.time(),
     }
     return _sessions[transfer_id]
+
+
+def observe(transfer_id: str, env_type: str, payload: dict) -> None:
+    """Progress for relayed transfers — the coordinator sees every chunk."""
+    s = _sessions.get(transfer_id)
+    if s is None:
+        return
+    if env_type == "transfer.begin":
+        s["size"] = int(payload.get("size") or 0)
+        if payload.get("name"):
+            s["name"] = payload["name"]
+    elif env_type == "transfer.chunk":
+        # base64 inflates by 4/3 — close enough for a progress bar
+        s["received"] += (len(payload.get("data", "")) * 3) // 4
+        if s["status"] == "starting":
+            s["status"] = "active"
 
 
 def get(transfer_id: str) -> dict | None:

@@ -229,11 +229,16 @@ async def op_download_file(ctx: AgentContext, args: dict) -> dict:
                 h.update(chunk)
         digest = h.hexdigest()
 
+        meta = {}
+        if args.get("dest_device"):
+            # agent→agent through the cloud relay: the coordinator forwards
+            # every chunk of this transfer straight to the named device
+            meta["dest_device"] = args["dest_device"]
         await ctx.send(Envelope(
             type=MessageType.TRANSFER_BEGIN,
             payload=TransferBegin(
                 transfer_id=transfer_id, direction="pull",
-                name=name, size=size, sha256=digest,
+                name=name, size=size, sha256=digest, meta=meta,
             ).model_dump(),
         ).model_dump_json())
 
@@ -317,9 +322,16 @@ async def op_create_folder(ctx: AgentContext, args: dict) -> dict:
 
 async def op_send_file(ctx: AgentContext, args: dict) -> dict:
     """Receive a push transfer: dest path + chunks via incoming queue."""
-    dest = ctx.check_path(args["path"], write=True)
-    if dest.is_dir():
-        dest = dest / (Path(args.get("name") or "").name or "upload")
+    if args.get("to_downloads"):
+        # owner-initiated "save to this PC" — the destination is the machine's
+        # own Downloads folder, which is not necessarily an indexed root. The
+        # backend only sets this flag for owner-to-own-device transfers.
+        from networking.lan import downloads_dir
+        dest = downloads_dir() / (Path(args.get("name") or "").name or "download")
+    else:
+        dest = ctx.check_path(args["path"], write=True)
+        if dest.is_dir():
+            dest = dest / (Path(args.get("name") or "").name or "upload")
     transfer_id = args["transfer_id"]
     state = ctx.transfer_state(transfer_id)
     state.dest = dest

@@ -201,3 +201,122 @@ async def test_failed_push_marks_session_failed(client, auth_headers, monkeypatc
     assert s.json()["status"] == "failed"
     assert "no reachable route" in s.json()["error"]
     assert s.json()["received"] == 0   # zero bytes â†’ the client falls back to relay
+
+
+# -- save-to-PC destinations & transfer-to orchestration ---------------------
+
+async def test_destinations_list_flags_lan(client, auth_headers):
+    target = await _register(client, auth_headers, "Target")
+    same_lan = await _register(client, auth_headers, "SameLAN")
+    other_net = await _register(client, auth_headers, "OtherNet")
+    offline = await _register(client, auth_headers, "Offline")
+    _connect(target["id"], public_ip="203.0.113.7")
+    _connect(same_lan["id"], public_ip="203.0.113.7", lan_address="192.168.1.20")
+    _connect(other_net["id"], public_ip="198.51.100.9", lan_address="10.0.0.5")
+    # offline is never connected
+
+    r = await client.get(
+        f"/api/v1/devices/{target['id']}/download-destinations", headers=auth_headers)
+    rows = {x["name"]: x for x in r.json()["receivers"]}
+    assert set(rows) == {"SameLAN", "OtherNet"}     # target + offline excluded
+    assert rows["SameLAN"]["lan"] is True
+    assert rows["OtherNet"]["lan"] is False
+
+
+async def test_transfer_to_relay_dispatches_both_legs(client, auth_headers, monkeypatch):
+    target = await _register(client, auth_headers, "Target")
+    mine = await _register(client, auth_headers, "Mine")
+    _connect(target["id"], public_ip="203.0.113.7")
+    _connect(mine["id"], public_ip="198.51.100.9", lan_address="10.0.0.5")  # different network
+
+    calls = []
+
+    async def fake_dispatch(device_id, tool, args, timeout=30.0):
+        calls.append({"device_id": device_id, "tool": tool, "args": args})
+        return {"ok": True}
+
+    monkeypatch.setattr(dispatcher, "dispatch", fake_dispatch)
+    r = await client.post(
+        f"/api/v1/devices/{target['id']}/transfer-to",
+        json={"path": "C:\\docs\\report.zip", "receiver_device_id": mine["id"]},
+        headers=auth_headers)
+    body = r.json()
+    assert body["mode"] == "relay"
+    await asyncio.sleep(0.05)
+
+    recv = next(c for c in calls if c["tool"] == "send_file")
+    send = next(c for c in calls if c["tool"] == "download_file")
+    assert recv["device_id"] == mine["id"]
+    assert recv["args"]["to_downloads"] is True
+    assert recv["args"]["transfer_id"] == body["transfer_id"]
+    assert send["device_id"] == target["id"]
+    assert send["args"]["dest_device"] == mine["id"]     # chunks get routed by meta
+    assert send["args"]["transfer_id"] == body["transfer_id"]
+    assert send["args"]["path"] == "C:\\docs\\report.zip"
+
+    s = await client.get(f"/api/v1/lan-transfers/{body['transfer_id']}", headers=auth_headers)
+    assert s.json()["status"] == "done"
+    assert s.json()["mode"] == "relay"
+
+
+async def test_transfer_to_prefers_lan_when_available(client, auth_headers, monkeypatch):
+    target = await _register(client, auth_headers, "Target")
+    mine = await _register(client, auth_headers, "Mine")
+    _connect(target["id"], lan_address="192.168.1.10")
+    _connect(mine["id"], lan_address="192.168.1.20")
+
+    calls = []
+
+    async def fake_dispatch(device_id, tool, args, timeout=30.0):
+        calls.append({"tool": tool, "args": args})
+        return {"ok": True, "port": 7891}
+
+    monkeypatch.setattr(dispatcher, "dispatch", fake_dispatch)
+    r = await client.post(
+        f"/api/v1/devices/{target['id']}/transfer-to",
+        json={"path": "C:\\docs\\a.zip", "receiver_device_id": mine["id"]},
+        headers=auth_headers)
+    assert r.json()["mode"] == "lan"
+    await asyncio.sleep(0.05)
+    tools = [c["tool"] for c in calls]
+    assert "lan_receive" in tools and "lan_push" in tools
+    assert "send_file" not in tools      # no relay legs when LAN works
+
+
+async def test_transfer_to_rejects_foreign_receiver(client, auth_headers, other_auth_headers):
+    target = await _register(client, auth_headers, "Target")
+    foreign = await _register(client, other_auth_headers, "Foreign")
+    _connect(target["id"])
+    _connect(foreign["id"], lan_address="192.168.1.99")
+    r = await client.post(
+        f"/api/v1/devices/{target['id']}/transfer-to",
+        json={"path": "C:\\docs\\a.zip", "receiver_device_id": foreign["id"]},
+        headers=auth_headers)
+    assert r.status_code == 404
+
+
+async def test_relay_progress_observed_through_coordinator(client, auth_headers, monkeypatch):
+    target = await _register(client, auth_headers, "Target")
+    mine = await _register(client, auth_headers, "Mine")
+    _connect(target["id"], public_ip="203.0.113.7")
+    _connect(mine["id"], public_ip="198.51.100.9", lan_address="10.0.0.5")
+
+    never = asyncio.Event()
+
+    async def hanging(device_id, tool, args, timeout=30.0):
+        await never.wait()
+
+    monkeypatch.setattr(dispatcher, "dispatch", hanging)
+    r = await client.post(
+        f"/api/v1/devices/{target['id']}/transfer-to",
+        json={"path": "C:\\docs\\big.iso", "receiver_device_id": mine["id"]},
+        headers=auth_headers)
+    tid = r.json()["transfer_id"]
+
+    # simulate chunks flowing through the relay — the observer counts bytes
+    lan_transfers.observe(tid, "transfer.begin", {"size": 1000, "name": "big.iso"})
+    lan_transfers.observe(tid, "transfer.chunk", {"data": "x" * 400})
+    s = await client.get(f"/api/v1/lan-transfers/{tid}", headers=auth_headers)
+    assert s.json()["size"] == 1000
+    assert s.json()["received"] == 300        # base64 4/3 inflation corrected
+    assert s.json()["status"] == "active"
