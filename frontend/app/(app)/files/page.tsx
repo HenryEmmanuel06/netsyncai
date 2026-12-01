@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft, Check, ChevronDown, ChevronRight, CloudOff, Download, Eye, FileText, Folder,
@@ -38,6 +39,57 @@ const ACCESS_META: Record<string, { label: string; desc: string }> = {
 };
 
 const FILE_ROOT_RE = /\.[A-Za-z0-9]{1,8}$/;
+
+function FilesEmpty({ kind, query, canWrite, onClearSearch, onNewFolder }: {
+  kind: "search" | "folder" | "unshared" | "offline" | "none";
+  query: string; canWrite: boolean;
+  onClearSearch: () => void; onNewFolder: () => void;
+}) {
+  const c = {
+    search: {
+      icon: <Search size={18} />,
+      title: `No results for “${query}”`,
+      hint: "Check the spelling or try part of the file name. Search covers every shared folder on this computer.",
+      action: <button className="btn btn-ghost" onClick={onClearSearch}>Clear search</button>,
+    },
+    folder: {
+      icon: <Folder size={18} />,
+      title: "This folder is empty",
+      hint: canWrite ? "Upload files or create a folder to get started." : "Files added here will show up automatically.",
+      action: canWrite
+        ? <button className="btn btn-ghost" onClick={onNewFolder}><FolderPlus size={14} /> New folder</button>
+        : null,
+    },
+    unshared: {
+      icon: <FolderPlus size={18} />,
+      title: "No folders shared from this computer",
+      hint: "Choose which folders on this computer NetSync can access. Only folders you pick are visible — to you and anyone you share them with.",
+      action: <Link href="/devices" className="btn btn-primary"><FolderPlus size={14} /> Share a folder</Link>,
+    },
+    offline: {
+      icon: <CloudOff size={18} />,
+      title: "This computer is offline",
+      hint: "Its files will appear as soon as the NetSync agent on it reconnects.",
+      action: null,
+    },
+    none: {
+      icon: <Monitor size={18} />,
+      title: "No computer selected",
+      hint: "Connect a computer to start browsing its files.",
+      action: <Link href="/devices" className="btn btn-primary">Add a computer</Link>,
+    },
+  }[kind];
+  return (
+    <div className="flex flex-col items-center px-6 py-16 text-center">
+      <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-text-dim)]">
+        {c.icon}
+      </span>
+      <h3 className="mt-4 text-sm font-semibold">{c.title}</h3>
+      <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-[var(--color-text-dim)]">{c.hint}</p>
+      {c.action && <div className="mt-5">{c.action}</div>}
+    </div>
+  );
+}
 
 function FilesInner() {
   const params = useSearchParams();
@@ -662,10 +714,16 @@ function FilesInner() {
         {loading ? (
           <div className="p-10 text-center"><Spinner /></div>
         ) : entries.length === 0 ? (
-          <div className="p-10 text-center text-sm text-[var(--color-text-dim)]">
-            {searchMode ? "No matches." : path ? "Empty folder." :
-              picker?.shared ? "" : "No shared folders yet — add one under Devices → Folders."}
-          </div>
+          <FilesEmpty
+            kind={searchMode ? "search" : path ? "folder"
+              : !picker ? "none"
+              : !picker.shared && picker.status !== "online" ? "offline"
+              : picker.shared ? "folder" : "unshared"}
+            query={searchQ}
+            canWrite={!!canWrite}
+            onClearSearch={() => { setSearchMode(false); setSearchQ(""); if (picker) browse(picker.deviceId, path); }}
+            onNewFolder={() => setMkdirOpen(true)}
+          />
         ) : viewMode === "grid" ? (
           <div className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-3 xl:grid-cols-4">
             {entries.map((e, i) => {

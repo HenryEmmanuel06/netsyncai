@@ -210,7 +210,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="text-[10px] text-[var(--color-text-faint)]">Distributed file automation</div>
             </div>
           </Link>
-          <button className="icon-btn !h-8 !w-8 lg:hidden" aria-label="Close menu"
+          <button className="icon-btn !h-8 !w-8 lg:!hidden" aria-label="Close menu"
             onClick={() => setNavOpen(false)}>
             <X size={15} />
           </button>
@@ -290,7 +290,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border)] bg-[rgba(17,17,19,0.8)] px-3 backdrop-blur-xl sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5 text-sm">
-            <button className="icon-btn !h-9 !w-9 shrink-0 lg:hidden" aria-label="Open menu"
+            <button className="icon-btn !h-9 !w-9 shrink-0 lg:!hidden" aria-label="Open menu"
               onClick={() => setNavOpen(true)}>
               <Menu size={17} />
             </button>

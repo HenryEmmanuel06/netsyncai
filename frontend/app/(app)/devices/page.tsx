@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ArrowLeft, Bot, Calendar, Check, ChevronRight, Copy, Download, Folder,
+  ArrowLeft, Check, ChevronRight, Copy, Download, Folder,
   FolderPlus, HardDrive, Laptop, Monitor, Plus, RefreshCcw, ShieldCheck, Trash2,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -22,6 +22,14 @@ const ACCESS_OPTIONS = [
   { value: "readwrite", label: "Read & write" },
 ];
 
+function platformLabel(p?: string | null): string {
+  const k = (p ?? "").toLowerCase();
+  if (k.startsWith("win")) return "Windows";
+  if (k === "darwin" || k.startsWith("mac")) return "macOS";
+  if (k.startsWith("linux")) return "Linux";
+  return p || "Unknown platform";
+}
+
 interface DeviceStats {
   platform: string;
   agent_version: string;
@@ -39,12 +47,14 @@ function DriveStats({ deviceId, token }: { deviceId: string; token: string }) {
   const d = stats.drives[0];
   const usedPct = Math.round(((d.total - d.free) / d.total) * 100);
   return (
-    <div className="mt-3">
-      <div className="flex justify-between text-[11px] text-[var(--color-text-dim)]">
-        <span>Storage {d.drive}</span>
-        <span>{formatBytes(d.free)} free of {formatBytes(d.total)}</span>
+    <div className="mt-3.5 text-xs">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-[var(--color-text-faint)]">Storage <span className="text-[var(--color-text-dim)]">{d.drive}</span></span>
+        <span className="truncate tabular-nums text-[var(--color-text-dim)]">
+          <span className="text-[var(--color-text)]">{formatBytes(d.free)}</span> free of {formatBytes(d.total)}
+        </span>
       </div>
-      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--color-surface-3)]">
+      <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[var(--color-surface-3)]">
         <div className={`h-full rounded-full ${usedPct > 90 ? "bg-[var(--color-danger)]" : "bg-[var(--color-primary)]"}`}
           style={{ width: `${usedPct}%` }} />
       </div>
@@ -412,68 +422,58 @@ export default function DevicesPage() {
           {devices.map((d) => {
             const on = d.status === "online";
             return (
-              <div key={d.id}
-                className="card card-hover overflow-hidden border-[rgba(139,92,246,0.35)]"
-                style={{ background: "linear-gradient(135deg, rgba(139,92,246,0.20), rgba(59,130,246,0.06) 55%, transparent), var(--color-surface)" }}>
-                <div className="flex items-start gap-4 p-5 pb-4">
-                  <div className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border border-[rgba(139,92,246,0.4)] bg-[rgba(139,92,246,0.14)]">
-                    <Laptop size={30} className="text-[var(--color-accent)]" />
-                    <span className={`absolute right-2 top-2 h-2.5 w-2.5 rounded-full ${on ? "bg-[var(--color-online)]" : "bg-[var(--color-offline)]"}`} />
+              <div key={d.id} className="card card-hover flex flex-col">
+                <div className="flex items-center gap-3.5 px-5 pt-5">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)]">
+                    <Laptop size={18} className="text-[var(--color-text-dim)]" />
                   </div>
-                  <div className="min-w-0 flex-1 pt-0.5">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="truncate text-lg font-semibold">{d.name}</div>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--color-text-dim)]">
-                          <span className={`h-1.5 w-1.5 rounded-full ${on ? "bg-[var(--color-online)]" : "bg-[var(--color-offline)]"}`} />
-                          {on ? "Connected now" : `Last seen ${timeAgo(d.last_seen_at)}`}
-                        </div>
-                      </div>
-                      <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
-                        on
-                          ? "border-[rgba(34,197,94,0.45)] bg-[rgba(34,197,94,0.08)] text-[var(--color-online)]"
-                          : "border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-text-dim)]"
-                      }`}>
-                        <span className={`h-1.5 w-1.5 rounded-full ${on ? "bg-[var(--color-online)]" : "bg-[var(--color-text-faint)]"}`} />
-                        {on ? "Online" : "Offline"}
-                      </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[15px] font-semibold leading-tight" title={d.name}>{d.name}</div>
+                    <div className="mt-1 truncate text-xs text-[var(--color-text-faint)]">
+                      {platformLabel(d.platform)}
                     </div>
                   </div>
+                  <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                    on
+                      ? "bg-[rgba(34,197,94,0.1)] text-[var(--color-online)]"
+                      : "bg-[var(--color-surface-2)] text-[var(--color-text-dim)]"
+                  }`}>
+                    <span className={`h-1.5 w-1.5 rounded-full ${on ? "bg-[var(--color-online)]" : "bg-[var(--color-text-faint)]"}`} />
+                    {on ? "Online" : "Offline"}
+                  </span>
                 </div>
 
-                {/* platform / agent / added info bar */}
-                <div className="mx-5 flex items-center gap-3 rounded-xl border border-[var(--color-border)] bg-[rgba(0,0,0,0.18)] px-3.5 py-2.5 text-[11px] text-[var(--color-text-dim)]">
-                  <span className="flex items-center gap-1.5">
-                    <Monitor size={13} className="text-[var(--color-accent)]" />
-                    {d.platform || "—"}
-                  </span>
-                  <span className="h-3.5 w-px bg-[var(--color-border)]" />
-                  <span className="flex items-center gap-1.5">
-                    <Bot size={13} className="text-[var(--color-accent)]" />
-                    Agent {d.agent_version ?? "—"}
-                  </span>
-                  <span className="h-3.5 w-px bg-[var(--color-border)]" />
-                  <span className="flex items-center gap-1.5">
-                    <Calendar size={12} className="text-[var(--color-accent)]" />
-                    Added {formatDate(d.created_at)}
-                  </span>
-                </div>
+                <dl className="mx-5 mt-5 grid grid-cols-2 gap-x-6 gap-y-3.5 border-t border-[var(--color-border)] pt-4 text-xs">
+                  <div className="min-w-0">
+                    <dt className="text-[var(--color-text-faint)]">{on ? "Status" : "Last seen"}</dt>
+                    <dd className="mt-0.5 truncate text-[var(--color-text)]">
+                      {on ? "Connected" : timeAgo(d.last_seen_at)}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[var(--color-text-faint)]">Agent version</dt>
+                    <dd className="mt-0.5 truncate tabular-nums text-[var(--color-text)]">
+                      {d.agent_version ? `v${d.agent_version}` : "—"}
+                    </dd>
+                  </div>
+                  <div className="col-span-2 min-w-0">
+                    <dt className="text-[var(--color-text-faint)]">Added</dt>
+                    <dd className="mt-0.5 truncate text-[var(--color-text)]">{formatDate(d.created_at)}</dd>
+                  </div>
+                </dl>
 
                 {on && <div className="mx-5"><DriveStats deviceId={d.id} token={token!} /></div>}
 
-                <div className="mx-5 mb-5 mt-4 flex items-stretch gap-2">
-                  <button
-                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border border-[var(--color-border)] bg-[rgba(0,0,0,0.18)] px-3.5 py-2.5 text-sm transition-colors hover:bg-[rgba(255,255,255,0.04)] disabled:opacity-50"
+                <div className="flex-1" />
+                <div className="mt-5 flex items-center gap-2 border-t border-[var(--color-border)] px-3 py-2.5">
+                  <button className="btn btn-ghost !px-2.5 !py-1.5 text-[13px] disabled:opacity-50"
                     disabled={!on} onClick={() => setManage(d)}
-                    title={!on ? "Computer is offline" : "Shared folders"}>
-                    <Folder size={15} className="shrink-0 text-[var(--color-accent)]" />
-                    <span className="flex-1 text-left">Folders</span>
-                    <ChevronRight size={15} className="text-[var(--color-text-faint)]" />
+                    title={!on ? "Computer is offline" : "Manage shared folders"}>
+                    <Folder size={14} /> Manage folders
                   </button>
-                  <button title="Remove device" onClick={() => setRevoking(d)}
-                    className="flex w-12 items-center justify-center rounded-xl border border-[rgba(229,72,77,0.5)] text-[#ff9ea1] transition hover:brightness-125"
-                    style={{ background: "linear-gradient(135deg, rgba(229,72,77,0.85), rgba(160,26,30,0.9))" }}>
-                    <Trash2 size={16} />
+                  <button title="Remove device" aria-label="Remove device" onClick={() => setRevoking(d)}
+                    className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-[var(--color-text-dim)] transition-colors hover:bg-[rgba(248,113,113,0.1)] hover:text-[var(--color-danger)]">
+                    <Trash2 size={14} /> Remove
                   </button>
                 </div>
               </div>

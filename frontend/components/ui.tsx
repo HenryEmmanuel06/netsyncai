@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronDown, X } from "lucide-react";
 
 export interface DropdownOption {
@@ -19,9 +20,13 @@ export function Dropdown({ value, options, onChange, placeholder = "Choose…", 
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   // fixed coords from the trigger rect — the menu must escape
-  // overflow-hidden ancestors (tables, modals) that would clip it
+  // overflow-hidden ancestors (tables, modals) that would clip it. It is
+  // portalled to <body>: a transformed ancestor (e.g. the .pop-in modal
+  // animation) would otherwise become the containing block for `fixed`
+  // and shove the menu off by the ancestor's offset.
   const [pos, setPos] = useState<{ top: number; left?: number; right?: number; up?: boolean } | null>(null);
   const current = options.find((o) => o.value === value);
 
@@ -39,7 +44,10 @@ export function Dropdown({ value, options, onChange, placeholder = "Choose…", 
       setPos({ top: up ? r.top - 6 : r.bottom + 6, up, ...left });
     };
     measure();
-    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!ref.current?.contains(t) && !menuRef.current?.contains(t)) setOpen(false);
+    };
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     // reposition on scroll/resize — closing here raced the focus-scroll
     // that fires when the button gets clicked, hiding the menu instantly
@@ -73,8 +81,8 @@ export function Dropdown({ value, options, onChange, placeholder = "Choose…", 
         {current?.hint && <span className="shrink-0 text-[11px] text-[var(--color-text-faint)]">{current.hint}</span>}
         <ChevronDown size={14} className={`shrink-0 text-[var(--color-text-dim)] transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
-      {open && pos && (
-        <div className="fixed z-[60]" style={{
+      {open && pos && createPortal(
+        <div ref={menuRef} className="fixed z-[60]" style={{
           top: pos.top, left: pos.left, right: pos.right,
           minWidth: btnRef.current?.offsetWidth,
           ...(pos.up ? { transform: "translateY(-100%)" } : {}),
@@ -107,7 +115,8 @@ export function Dropdown({ value, options, onChange, placeholder = "Choose…", 
             <div className="px-3 py-4 text-center text-xs text-[var(--color-text-faint)]">Nothing to choose yet</div>
           )}
         </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
