@@ -22,6 +22,7 @@ a = Analysis(
         "desktop.agent_app",
         "file_operations.folders",
         "synchronization.sync_engine",
+        "cryptography",
     ],
     hookspath=[],
     excludes=[],
