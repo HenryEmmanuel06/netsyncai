@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowLeftRight, Bot, ChevronDown, FolderGit2, LayoutDashboard, MonitorSmartphone,
+  ArrowLeftRight, Bot, ChevronDown, ChevronLeft, ChevronRight, FolderGit2, LayoutDashboard, MonitorSmartphone,
   History, RefreshCw, Settings, ShieldCheck, LogOut, Boxes, Search, HardDrive, Menu, X,
 } from "lucide-react";
 import { apiFetch, API_URL } from "@/lib/api";
@@ -98,21 +98,26 @@ function StorageCard({ device, token }: { device: Device; token: string }) {
   );
 }
 
-function NavLink({ item, active, count }: { item: NavItem; active: boolean; count?: number }) {
+function NavLink({ item, active, count, collapsed }: { item: NavItem; active: boolean; count?: number; collapsed?: boolean }) {
   const Icon = item.icon;
   return (
     <Link href={item.href}
+      title={collapsed ? item.label : undefined}
       className={`group relative flex items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-[13px] transition-colors ${
+        collapsed ? "lg:justify-center lg:px-0 lg:py-2" : ""} ${
         active
           ? "bg-[var(--color-surface-2)] font-medium text-[var(--color-text)] shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_0_0_1px_var(--color-border)]"
           : "text-[var(--color-text-dim)] hover:bg-[rgba(255,255,255,0.03)] hover:text-[var(--color-text)]"
       }`}>
-      <Icon size={15} className={active ? "text-[var(--color-accent)]" : ""} />
-      <span className="truncate">{item.label}</span>
+      <Icon size={15} className={`shrink-0 ${active ? "text-[var(--color-accent)]" : ""}`} />
+      <span className={`truncate ${collapsed ? "lg:hidden" : ""}`}>{item.label}</span>
       {!!count && (
-        <span className="ml-auto flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--color-primary)] px-1.5 text-[10px] font-bold text-white">
+        <span className={`ml-auto flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--color-primary)] px-1.5 text-[10px] font-bold text-white ${collapsed ? "lg:hidden" : ""}`}>
           {count}
         </span>
+      )}
+      {!!count && collapsed && (
+        <span className="absolute -right-0.5 -top-0.5 hidden h-2 w-2 rounded-full bg-[var(--color-primary)] lg:block" />
       )}
     </Link>
   );
@@ -127,6 +132,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [counts, setCounts] = useState<{ sync: number; access: number }>({ sync: 0, access: 0 });
   const [menuOpen, setMenuOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
+  // desktop icon-rail collapse — persisted; the mobile drawer is always full
+  const [collapsed, setCollapsed] = useState(false);
   const [q, setQ] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -172,6 +179,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  useEffect(() => {
+    setCollapsed(localStorage.getItem("netsync.navCollapsed") === "1");
+  }, []);
+
+  function toggleCollapsed() {
+    setCollapsed((c) => {
+      localStorage.setItem("netsync.navCollapsed", c ? "0" : "1");
+      return !c;
+    });
+  }
+
   // the drawer is a phone/tablet overlay — close it whenever we navigate
   useEffect(() => { setNavOpen(false); }, [pathname]);
   useEffect(() => {
@@ -198,14 +216,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden"
           onClick={() => setNavOpen(false)} />
       )}
-      <aside className={`fixed inset-y-0 left-0 z-50 flex w-[272px] max-w-[85vw] shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-sidebar)] shadow-[16px_0_40px_-12px_rgba(0,0,0,0.6)] transition-transform duration-200 lg:static lg:z-auto lg:w-[244px] lg:translate-x-0 lg:shadow-none ${
+      <aside className={`fixed inset-y-0 left-0 z-50 flex w-[272px] max-w-[85vw] shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-sidebar)] shadow-[16px_0_40px_-12px_rgba(0,0,0,0.6)] transition-[width,transform] duration-200 lg:relative lg:z-auto lg:translate-x-0 lg:shadow-none ${
+        collapsed ? "lg:w-[72px]" : "lg:w-[244px]"} ${
         navOpen ? "translate-x-0" : "-translate-x-full"}`}>
+        {/* desktop collapse toggle — straddles the sidebar edge like a drawer pull */}
+        <button
+          className={`absolute -right-3.5 top-16 z-10 hidden h-7 w-7 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-sidebar)] text-[var(--color-text-dim)] shadow-[0_2px_10px_rgba(0,0,0,0.5)] transition-colors hover:text-[var(--color-text)] lg:flex`}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          onClick={toggleCollapsed}>
+          {collapsed ? <ChevronRight size={13} /> : <ChevronLeft size={13} />}
+        </button>
         <div className="flex items-center pr-3">
-          <Link href="/dashboard" className="flex flex-1 items-center gap-2.5 px-4 pb-4 pt-5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#a07bff] via-[#8b5cf6] to-[#ff8a5c] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_14px_-4px_rgba(139,92,246,0.7)]">
+          <Link href="/dashboard" className={`flex flex-1 items-center gap-2.5 px-4 pb-4 pt-5 ${collapsed ? "lg:justify-center lg:px-0" : ""}`}>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#a07bff] via-[#8b5cf6] to-[#ff8a5c] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_14px_-4px_rgba(139,92,246,0.7)]">
               <Boxes size={17} className="text-white" />
             </span>
-            <div className="leading-tight">
+            <div className={`leading-tight ${collapsed ? "lg:hidden" : ""}`}>
               <div className="text-[15px] font-semibold tracking-tight">NetSync AI</div>
               <div className="text-[10px] text-[var(--color-text-faint)]">Distributed file automation</div>
             </div>
@@ -216,7 +243,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
 
-        <form onSubmit={submitSearch} className="px-3">
+        <form onSubmit={submitSearch} className={`px-3 ${collapsed ? "lg:hidden" : ""}`}>
           <label className="input flex cursor-text items-center gap-2 !rounded-lg !py-[7px] !text-[13px]">
             <Search size={14} className="shrink-0 text-[var(--color-text-faint)]" />
             <input ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)}
@@ -226,13 +253,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </label>
         </form>
 
-        <nav className="mt-2 flex-1 overflow-y-auto px-3 pb-3">
+        <nav className={`mt-2 flex-1 overflow-y-auto px-3 pb-3 ${collapsed ? "lg:px-2" : ""}`}>
           {NAV_SECTIONS.map((section) => (
             <div key={section.title} className="mt-4">
-              <div className="section-label mb-1.5 px-2.5">{section.title}</div>
+              <div className={`section-label mb-1.5 px-2.5 ${collapsed ? "lg:hidden" : ""}`}>{section.title}</div>
               <div className="space-y-0.5">
                 {section.items.map((item) => (
                   <NavLink key={item.href} item={item} active={pathname === item.href}
+                    collapsed={collapsed}
                     count={item.badge ? counts[item.badge] : undefined} />
                 ))}
               </div>
@@ -241,14 +269,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           {shared.length > 0 && (
             <div className="mt-5">
-              <div className="section-label mb-1.5 px-2.5">Shared with me</div>
+              <div className={`section-label mb-1.5 px-2.5 ${collapsed ? "lg:hidden" : ""}`}>Shared with me</div>
               <div className="space-y-0.5">
                 {shared.slice(0, 6).map((s) => (
                   <Link key={s.grant_id ?? s.id}
                     href={`/files?device=${s.device_id}&path=${encodeURIComponent(s.root_path)}`}
-                    className="flex items-center gap-2.5 rounded-lg px-2.5 py-[6px] text-[13px] text-[var(--color-text-dim)] transition-colors hover:bg-[rgba(255,255,255,0.03)] hover:text-[var(--color-text)]">
+                    title={collapsed ? (s.label || basename(s.root_path)) : undefined}
+                    className={`flex items-center gap-2.5 rounded-lg px-2.5 py-[6px] text-[13px] text-[var(--color-text-dim)] transition-colors hover:bg-[rgba(255,255,255,0.03)] hover:text-[var(--color-text)] ${collapsed ? "lg:justify-center lg:px-0 lg:py-2" : ""}`}>
                     <FolderArt size={16} tone="purple" />
-                    <span className="truncate">{s.label || basename(s.root_path)}</span>
+                    <span className={`truncate ${collapsed ? "lg:hidden" : ""}`}>{s.label || basename(s.root_path)}</span>
                   </Link>
                 ))}
               </div>
@@ -256,17 +285,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
 
           <div className="mt-5">
-            <div className="section-label mb-1.5 flex items-center justify-between px-2.5">
+            <div className={`section-label mb-1.5 flex items-center justify-between px-2.5 ${collapsed ? "lg:hidden" : ""}`}>
               <span>Computers</span>
               {devices.length > 0 && <span className="normal-case tracking-normal">{devices.length}</span>}
             </div>
             <div className="space-y-0.5">
               {devices.map((d) => (
                 <Link key={d.id} href="/devices"
-                  className="flex items-center gap-2.5 rounded-lg px-2.5 py-[6px] text-[13px] text-[var(--color-text-dim)] transition-colors hover:bg-[rgba(255,255,255,0.03)] hover:text-[var(--color-text)]">
+                  title={collapsed ? `${d.name} — ${d.status === "online" ? "online" : "offline"}` : undefined}
+                  className={`flex items-center gap-2.5 rounded-lg px-2.5 py-[6px] text-[13px] text-[var(--color-text-dim)] transition-colors hover:bg-[rgba(255,255,255,0.03)] hover:text-[var(--color-text)] ${collapsed ? "lg:justify-center lg:px-0 lg:py-2" : ""}`}>
                   <StatusDot status={d.status} />
-                  <span className="truncate">{d.name}</span>
-                  <span className="ml-auto text-[10px] text-[var(--color-text-faint)]">
+                  <span className={`truncate ${collapsed ? "lg:hidden" : ""}`}>{d.name}</span>
+                  <span className={`ml-auto text-[10px] text-[var(--color-text-faint)] ${collapsed ? "lg:hidden" : ""}`}>
                     {d.status === "online" ? "online" : "offline"}
                   </span>
                 </Link>
@@ -280,10 +310,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </nav>
 
-        <div className="space-y-2 border-t border-[var(--color-border)] p-3">
-          {auth.token && firstOnline && <StorageCard device={firstOnline} token={auth.token} />}
+        <div className={`space-y-2 border-t border-[var(--color-border)] p-3 ${collapsed ? "lg:p-2" : ""}`}>
+          {auth.token && firstOnline && (
+            // the wide storage card can't fit the icon rail — hidden only
+            // on collapsed desktops, still shown in the mobile drawer
+            <div className={collapsed ? "lg:hidden" : ""}>
+              <StorageCard device={firstOnline} token={auth.token} />
+            </div>
+          )}
           <NavLink item={{ href: "/settings", label: "Settings", icon: Settings }}
-            active={pathname === "/settings"} />
+            active={pathname === "/settings"} collapsed={collapsed} />
         </div>
       </aside>
 
