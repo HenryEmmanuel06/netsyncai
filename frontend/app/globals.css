@@ -27,6 +27,17 @@ html, body {
   background: var(--color-bg);
   color: var(--color-text);
   -webkit-font-smoothing: antialiased;
+  /* nothing on the page may push the site wider than the viewport — `clip`
+     (unlike hidden) doesn't create a scroll container, so sticky keeps working */
+  overflow-x: clip;
+}
+
+/* iOS Safari auto-zooms any focused input whose font is under 16px, which
+   leaves the whole page zoomed-in afterwards — force 16px on phones */
+@media (max-width: 640px) {
+  input, textarea, select {
+    font-size: 16px !important;
+  }
 }
 
 /* ── surfaces ─────────────────────────────────────────────────────────── */

@@ -439,8 +439,12 @@ async def upload(
         payload=TransferEnd(transfer_id=transfer_id, seq=seq, sha256=digest).model_dump(),
     ).model_dump_json())
 
-    # 3. agent verifies sha256 + atomically renames, then returns result
-    result = await dispatcher.await_result(step_id, timeout=TRANSFER_TIMEOUT)
+    # 3. agent verifies sha256 + atomically renames, then returns result.
+    # A flat timeout kills large uploads: the bytes still draining through
+    # the relay to the agent scale with the file size, so the budget must
+    # too — floor at TRANSFER_TIMEOUT, then ~100 KB/s worst case on top.
+    result = await dispatcher.await_result(
+        step_id, timeout=max(TRANSFER_TIMEOUT, total / (100 * 1024)))
     await log_activity(store, auth.user_id, "file.uploaded", device_id=device_id,
                        target=result.get("written", path), metadata={"size": total})
     return result

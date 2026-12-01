@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  createContext, useCallback, useContext, useRef, useState,
+  createContext, useCallback, useContext, useEffect, useRef, useState,
 } from "react";
 import { ArrowDownToLine, ArrowUpToLine, Check, X } from "lucide-react";
 import { FileIcon } from "@/components/ui";
@@ -87,6 +87,38 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     setTransfers((ts) => ts.filter((t) => t.status === "active"));
   }, []);
 
+  // keep the screen awake while anything is transferring: if the phone
+  // auto-locks mid-upload, iOS suspends the tab and silently kills the
+  // connection — the transfer then dies or never reports completion.
+  // (a *manual* lock can't be prevented from a browser, only auto-lock)
+  const hasActive = transfers.some((t) => t.status === "active");
+  useEffect(() => {
+    if (!hasActive) return;
+    type WakeLock = { release: () => Promise<void> };
+    let lock: WakeLock | null = null;
+    let gone = false;
+    const acquire = async () => {
+      try {
+        const wl = navigator as Navigator & {
+          wakeLock?: { request: (type: "screen") => Promise<WakeLock> };
+        };
+        const l = await wl.wakeLock?.request("screen");
+        if (!l) return;
+        if (gone) l.release().catch(() => {});
+        else lock = l;
+      } catch { /* unsupported or denied — best effort only */ }
+    };
+    // the OS drops the lock when the tab hides — re-acquire on return
+    const onVis = () => { if (document.visibilityState === "visible") acquire(); };
+    acquire();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      gone = true;
+      document.removeEventListener("visibilitychange", onVis);
+      lock?.release().catch(() => {});
+    };
+  }, [hasActive]);
+
   return (
     <TransferContext.Provider value={{
       transfers, begin, progress, finish, fail, cancel, dismiss, clearFinished,
@@ -113,7 +145,7 @@ function TransferWidget({ transfers, onCancel, onDismiss, onClear }: {
   if (shown.length === 0) return null;
   const active = transfers.filter((t) => t.status === "active").length;
   return (
-    <div className="fixed bottom-4 right-4 z-50 w-80">
+    <div className="fixed bottom-4 left-4 right-4 z-50 sm:left-auto sm:w-80">
       <div className="card overflow-hidden shadow-2xl">
         <div className="flex items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2 text-xs font-semibold">
           <span>Transfers{active > 0 ? ` — ${active} in progress` : ""}</span>
@@ -136,6 +168,11 @@ export function TransferRow({ t, onCancel, onDismiss }: {
 }) {
   const pct = t.size > 0 ? Math.min(100, (t.received / t.size) * 100) : 0;
   const Icon = t.direction === "down" ? ArrowDownToLine : ArrowUpToLine;
+  // uploads measure bytes sent to the relay — reaching 100% is NOT the end:
+  // the server still has to finish forwarding to the device, which verifies
+  // and commits the file before responding. Show that honestly instead of a
+  // bar that looks frozen at 100% for large files.
+  const finishing = t.status === "active" && t.direction === "up" && t.size > 0 && t.received >= t.size;
   return (
     <div className="border-b border-[var(--color-border)] px-3 py-2.5 last:border-0">
       <div className="flex items-center gap-2">
@@ -144,7 +181,9 @@ export function TransferRow({ t, onCancel, onDismiss }: {
         <span className="min-w-0 flex-1 truncate text-xs font-medium">{t.name}</span>
         {t.status === "active" && (
           <span className="flex items-center gap-1 text-[10px] text-[var(--color-text-dim)]">
-            {t.size > 0 ? `${formatBytes(t.received)} / ${formatBytes(t.size)}` : formatBytes(t.received)}
+            {finishing ? (
+              <span className="animate-pulse text-[var(--color-accent)]">Saving on device…</span>
+            ) : t.size > 0 ? `${formatBytes(t.received)} / ${formatBytes(t.size)}` : formatBytes(t.received)}
           </span>
         )}
         {t.status === "done" && <Check size={13} className="text-[var(--color-online)]" />}
@@ -159,11 +198,11 @@ export function TransferRow({ t, onCancel, onDismiss }: {
       </div>
       {t.status === "active" && (
         <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[var(--color-surface-3)]">
-          {t.size > 0 ? (
+          {finishing || t.size === 0 ? (
+            <div className="h-full w-1/3 animate-pulse rounded-full bg-[var(--color-primary)]" />
+          ) : (
             <div className="h-full rounded-full bg-[var(--color-primary)] transition-all"
               style={{ width: `${pct}%` }} />
-          ) : (
-            <div className="h-full w-1/3 animate-pulse rounded-full bg-[var(--color-primary)]" />
           )}
         </div>
       )}

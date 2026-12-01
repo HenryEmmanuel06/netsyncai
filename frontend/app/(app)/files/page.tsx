@@ -343,7 +343,9 @@ function FilesInner() {
           xhr.setRequestHeader("Authorization", `Bearer ${token}`);
           xhr.upload.onprogress = (ev) => transfers.progress(t.id, ev.loaded);
           xhr.onload = () => (xhr.status < 300 ? resolve() : reject(new Error(`upload failed (${xhr.status})`)));
-          xhr.onerror = () => reject(new Error("upload failed"));
+          xhr.onerror = () => reject(new Error("upload failed — check your connection"));
+          xhr.ontimeout = () => reject(new Error("upload timed out"));
+          xhr.onabort = () => reject(new DOMException("aborted", "AbortError"));
           const abort = () => { xhr.abort(); reject(new DOMException("aborted", "AbortError")); };
           t.signal.addEventListener("abort", abort, { once: true });
           const fd = new FormData();
@@ -379,7 +381,9 @@ function FilesInner() {
         xhr.setRequestHeader("Authorization", `Bearer ${token}`);
         xhr.upload.onprogress = (ev) => transfers.progress(t.id, ev.loaded);
         xhr.onload = () => (xhr.status < 300 ? resolve() : reject(new Error(`replace failed (${xhr.status})`)));
-        xhr.onerror = () => reject(new Error("replace failed"));
+        xhr.onerror = () => reject(new Error("replace failed — check your connection"));
+        xhr.ontimeout = () => reject(new Error("replace timed out"));
+        xhr.onabort = () => reject(new DOMException("aborted", "AbortError"));
         const abort = () => { xhr.abort(); reject(new DOMException("aborted", "AbortError")); };
         t.signal.addEventListener("abort", abort, { once: true });
         const fd = new FormData();
