@@ -46,6 +46,27 @@ def test_search_special_chars_dont_crash(conn, sample_tree):
     assert search_files(conn, 'NEAR/1 " OR *') == []
 
 
+def test_stale_fts_index_rebuilt_on_connect(conn, data_dir, sample_tree):
+    """DBs indexed before files_fts existed have rows search can never see —
+    connect() must detect the drift and rebuild."""
+    _indexed(conn, sample_tree)
+    assert search_files(conn, "proposal")
+
+    # simulate a pre-FTS database: content rows without index rows
+    conn.execute("INSERT INTO files_fts(files_fts) VALUES('delete-all')")
+    conn.commit()
+    assert search_files(conn, "proposal") == []
+
+    from database.db import connect
+
+    conn2 = connect(data_dir)
+    try:
+        hits = search_files(conn2, "proposal")
+        assert {h["name"] for h in hits} == {"proposal.docx"}
+    finally:
+        conn2.close()
+
+
 def test_reindex_detects_modify_and_delete(conn, sample_tree):
     fid, _ = _indexed(conn, sample_tree)
     (sample_tree / "README.md").write_text("# changed and much longer")

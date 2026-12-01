@@ -58,6 +58,26 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.commit()
     # sync_state added in Phase 4 — CREATE IF NOT EXISTS covers it via
     # _apply_schema, nothing else needed
+    _rebuild_fts_if_stale(conn)
+
+
+def _rebuild_fts_if_stale(conn: sqlite3.Connection) -> None:
+    """Backfill files_fts for rows indexed before the FTS table existed.
+
+    External-content FTS tables only track writes made after their triggers
+    exist, so databases created by an older agent have `files` rows that can
+    never be searched. counts must stay 1:1 (insert/update/delete triggers
+    keep them in sync) — any drift means a rebuild is needed."""
+    try:
+        # docsize is the FTS-internal table with one row per indexed doc —
+        # count(*) on files_fts itself would just read the content table.
+        fts_count = conn.execute("SELECT count(*) FROM files_fts_docsize").fetchone()[0]
+        file_count = conn.execute("SELECT count(*) FROM files").fetchone()[0]
+        if fts_count != file_count:
+            conn.execute("INSERT INTO files_fts(files_fts) VALUES('rebuild')")
+            conn.commit()
+    except sqlite3.OperationalError:
+        pass  # FTS missing entirely — schema apply runs before this, be safe
 
 
 def _apply_schema(conn: sqlite3.Connection) -> None:
