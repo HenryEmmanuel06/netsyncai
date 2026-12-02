@@ -313,12 +313,15 @@ export function Modal({ title, subtitle, icon, onClose, children, footer, wide }
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
+    // centred on every screen size: a bottom sheet sat under the phone
+    // keyboard for text-entry dialogs (rename, new folder). dvh keeps the
+    // dialog inside the visible area when the iOS keyboard is up.
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-md sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div ref={ref}
-        className={`card pop-in flex max-h-[92dvh] w-full flex-col overflow-hidden !rounded-t-2xl !rounded-b-none sm:max-h-[88vh] sm:!rounded-b-2xl !shadow-[0_24px_60px_-12px_rgba(0,0,0,0.7)] ${wide ? "max-w-3xl" : "max-w-md"}`}>
+        className={`card pop-in flex max-h-[85dvh] w-full flex-col overflow-hidden !rounded-2xl sm:max-h-[88vh] !shadow-[0_24px_60px_-12px_rgba(0,0,0,0.7)] ${wide ? "max-w-3xl" : "max-w-md"}`}>
         <div className="flex items-start gap-3 border-b border-[var(--color-border)] px-5 py-4">
           {icon && <IconTile size={36}>{icon}</IconTile>}
           <div className="min-w-0 flex-1">

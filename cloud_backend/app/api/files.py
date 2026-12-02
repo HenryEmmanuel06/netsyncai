@@ -14,7 +14,7 @@ import logging
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 
 from app.api.deps import current_auth, get_device_store
@@ -36,6 +36,7 @@ from app.protocol import Envelope, MessageType, TransferBegin, TransferEnd
 from app.schemas.devices import DeviceResponse
 from app.schemas.files import (
     BrowseResponse,
+    ConvertRequest,
     MkdirRequest,
     MoveCopyRequest,
     PathRequest,
@@ -163,17 +164,20 @@ async def device_stats(
 @_map_errors
 async def convert_document(
     device_id: str,
-    body: PathRequest,
+    body: ConvertRequest,
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
-    """Ask the agent to convert a document to PDF (LibreOffice headless).
-    Writes a sibling .pdf — requires upload-level permission."""
+    """Ask the agent to convert a file to another format (images via
+    Pillow, documents via LibreOffice). Writes a sibling file — requires
+    upload-level permission."""
     await _authorize(device_id, auth, store, body.path, PERM_UPLOAD)
+    to = body.to.lower()
     result = await dispatch(device_id, "convert_document",
-                            {"path": body.path, "to": "pdf"})
+                            {"path": body.path, "to": to}, timeout=200)
     await log_activity(store, auth.user_id, "file.converted",
-                       device_id=device_id, target=body.path)
+                       device_id=device_id, target=body.path,
+                       metadata={"to": to})
     return result
 
 
@@ -183,6 +187,7 @@ async def search(
     device_id: str,
     q: str = "",
     ext: str | None = None,
+    limit: int = Query(50, ge=1, le=200),
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
@@ -196,8 +201,11 @@ async def search(
         ]
         if not allowed_roots:
             raise http_404("device not found")
+    # a colleague only sees results inside their granted roots — ask the
+    # agent for a larger pool so filtering doesn't leave them with nothing
+    pool = limit if allowed_roots is None else min(limit * 4, 400)
     result = await dispatch(
-        device_id, "search_files", {"query": q, "ext": ext}
+        device_id, "search_files", {"query": q, "ext": ext, "limit": pool}
     )
     results = result.get("results", [])
     if allowed_roots is not None:
@@ -205,7 +213,7 @@ async def search(
             r for r in results
             if _under_roots(r.get("path", ""), allowed_roots)
         ]
-    return SearchResponse(query=q, results=results)
+    return SearchResponse(query=q, results=results[:limit])
 
 
 @router.post("/rename")

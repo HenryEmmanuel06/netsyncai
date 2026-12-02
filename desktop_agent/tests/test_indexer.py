@@ -55,7 +55,10 @@ def test_stale_fts_index_rebuilt_on_connect(conn, data_dir, sample_tree):
     # simulate a pre-FTS database: content rows without index rows
     conn.execute("INSERT INTO files_fts(files_fts) VALUES('delete-all')")
     conn.commit()
-    assert search_files(conn, "proposal") == []
+    # (search_files still finds it through its name-substring tier, so
+    # check the drifted FTS index itself)
+    fts_hits = "SELECT count(*) FROM files_fts WHERE files_fts MATCH '\"proposal\"*'"
+    assert conn.execute(fts_hits).fetchone()[0] == 0
 
     from database.db import connect
 
@@ -103,3 +106,34 @@ def test_list_children(conn, sample_tree):
     assert "README.md" in names
     src = list_folder_children(conn, fid, prefix="src")
     assert {c["name"] for c in src} == {"main.py", "Navbar.tsx"}
+
+
+def test_search_single_letter_and_substring_ranking(conn, tmp_path):
+    root = tmp_path / "files"
+    root.mkdir()
+    for n in ("Amazon_invoice.pdf", "program_notes.txt", "my amp.png",
+              "zebra.md", "a.txt", "Banana.docx"):
+        (root / n).write_text("x")
+    _indexed(conn, root)
+
+    # one letter: names starting with it come first (shortest first)
+    names = [h["name"] for h in search_files(conn, "a")]
+    assert names[:2] == ["a.txt", "Amazon_invoice.pdf"]
+    assert "Banana.docx" in names            # contains "a" — still suggested
+
+    # "am": starts-with, then word-prefix, then anywhere-in-the-name
+    names = [h["name"] for h in search_files(conn, "am")]
+    assert names[0] == "Amazon_invoice.pdf"
+    assert names.index("my amp.png") < names.index("program_notes.txt")
+    assert "program_notes.txt" in names
+    assert "zebra.md" not in names
+
+
+def test_search_like_wildcards_are_literal(conn, tmp_path):
+    root = tmp_path / "w"
+    root.mkdir()
+    (root / "100%_done.txt").write_text("x")
+    (root / "plain.txt").write_text("x")
+    _indexed(conn, root)
+    assert [h["name"] for h in search_files(conn, "%")] == ["100%_done.txt"]
+    assert [h["name"] for h in search_files(conn, "_")] == ["100%_done.txt"]

@@ -23,6 +23,12 @@ class PathRequest(BaseModel):
     path: str = Field(min_length=1)
 
 
+class ConvertRequest(PathRequest):
+    # target extension, e.g. "pdf", "docx", "jpg" — the agent validates the
+    # source→target pair against its own conversion table
+    to: str = Field(default="pdf", min_length=2, max_length=5, pattern=r"^[A-Za-z0-9]+$")
+
+
 class FileEntry(BaseModel):
     name: str
     path: str | None = None       # absolute on the device — use for operations

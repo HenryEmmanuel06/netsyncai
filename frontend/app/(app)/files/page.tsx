@@ -7,7 +7,7 @@ import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft, Check, ChevronDown, ChevronRight, CloudOff, Download, Eye, FileText, Folder,
   FolderPlus, FolderX, HardDrive, LayoutGrid, List, Monitor, MonitorSmartphone, MoreHorizontal, Pencil, Plus,
-  Replace, Search, Tag, Trash2, Upload, X,
+  Replace, Search, Share2, Tag, Trash2, Upload, X,
 } from "lucide-react";
 import { API_URL_BACKUP, activeUrl, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
@@ -40,6 +40,70 @@ const ACCESS_META: Record<string, { label: string; desc: string }> = {
 };
 
 const FILE_ROOT_RE = /\.[A-Za-z0-9]{1,8}$/;
+
+/** ".png" for "photo.png"; "" for "README", ".env" or "folder." */
+function fileExt(name: string): string {
+  const i = name.lastIndexOf(".");
+  return i > 0 && i < name.length - 1 ? name.slice(i) : "";
+}
+
+/** What a file can be converted to — mirrors the agent's table in
+ * desktop_agent/conversion/converter.py (the agent re-validates). */
+const IMG_TARGETS = ["png", "jpg", "webp", "bmp", "gif", "tiff", "pdf"];
+const DOC_TARGETS = ["pdf", "docx", "odt", "rtf", "txt", "html"];
+const SHEET_TARGETS = ["pdf", "xlsx", "ods", "csv", "html"];
+const SLIDE_TARGETS = ["pdf", "pptx", "odp"];
+const CONVERT_TABLE: Record<string, string[]> = {
+  ...Object.fromEntries(["png", "jpg", "jpeg", "webp", "bmp", "gif", "tiff", "tif"].map((e) => [e, IMG_TARGETS])),
+  ...Object.fromEntries(["doc", "docx", "odt", "rtf", "txt", "md", "html", "htm"].map((e) => [e, DOC_TARGETS])),
+  ...Object.fromEntries(["xls", "xlsx", "ods", "csv"].map((e) => [e, SHEET_TARGETS])),
+  ...Object.fromEntries(["ppt", "pptx", "odp"].map((e) => [e, SLIDE_TARGETS])),
+  pdf: ["docx", "odt", "pptx", "png", "jpg"],
+};
+const EXT_ALIAS: Record<string, string> = { jpeg: "jpg", tif: "tiff", htm: "html" };
+
+function convertTargets(name: string): string[] {
+  const ext = fileExt(name).slice(1).toLowerCase();
+  const self = EXT_ALIAS[ext] ?? ext;
+  return (CONVERT_TABLE[ext] ?? []).filter((t) => t !== self);
+}
+
+// share-sheet targets (WhatsApp, Photos…) key off the MIME type
+const MIME: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
+  heic: "image/heic", bmp: "image/bmp", svg: "image/svg+xml",
+  mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm",
+  mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", ogg: "audio/ogg",
+  pdf: "application/pdf", txt: "text/plain", csv: "text/csv", md: "text/markdown",
+  zip: "application/zip", json: "application/json", html: "text/html",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+};
+
+const FORMAT_LABEL: Record<string, string> = {
+  pdf: "PDF document", docx: "Word document", odt: "OpenDocument text", rtf: "Rich text",
+  txt: "Plain text", html: "Web page", xlsx: "Excel workbook", ods: "OpenDocument sheet",
+  csv: "CSV spreadsheet", pptx: "PowerPoint", odp: "OpenDocument slides",
+  png: "PNG image", jpg: "JPG image", webp: "WebP image", bmp: "Bitmap image",
+  gif: "GIF image", tiff: "TIFF image",
+};
+
+/** Bold the part of `text` that matches the search query. */
+function Highlight({ text, q }: { text: string; q: string }) {
+  const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
+  if (i < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, i)}
+      <span className="font-semibold text-[var(--color-accent)]">{text.slice(i, i + q.length)}</span>
+      {text.slice(i + q.length)}
+    </>
+  );
+}
 
 function FilesEmpty({ kind, query, deviceName, canWrite, onClearSearch, onNewFolder }: {
   kind: "search" | "folder" | "unshared" | "offline" | "none";
@@ -115,7 +179,14 @@ function FilesInner() {
   const [tagEdit, setTagEdit] = useState<RemoteFileEntry | null>(null);
   const [newTag, setNewTag] = useState("");
   const [renaming, setRenaming] = useState<RemoteFileEntry | null>(null);
-  const [renameTo, setRenameTo] = useState("");
+  const [renameTo, setRenameTo] = useState("");   // files: the name WITHOUT its extension
+  const [converting, setConverting] = useState<RemoteFileEntry | null>(null);
+  const [convertBusy, setConvertBusy] = useState<string | null>(null);
+  const [shareReady, setShareReady] = useState<File | null>(null);
+  const [suggest, setSuggest] = useState<RemoteFileEntry[]>([]);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [suggestIdx, setSuggestIdx] = useState(-1);
+  const suggestSeq = useRef(0);
   const [mkdirOpen, setMkdirOpen] = useState(false);
   const [mkdirName, setMkdirName] = useState("");
   const [deleting, setDeleting] = useState<RemoteFileEntry | null>(null);
@@ -164,6 +235,27 @@ function FilesInner() {
     } catch (e) { setError(e instanceof Error ? e.message : "search failed"); }
     finally { setLoading(false); }
   }, [token]);
+
+  // live suggestions while typing: names starting with the query rank
+  // first, then names containing it anywhere (ranking is agent-side)
+  useEffect(() => {
+    const q = searchQ.trim();
+    if (!q || !picker || picker.status !== "online" || !token) {
+      setSuggest([]);
+      return;
+    }
+    const seq = ++suggestSeq.current;
+    const t = setTimeout(async () => {
+      try {
+        const r = await filesFetch<{ results: RemoteFileEntry[] }>(
+          `/api/v1/devices/${picker.deviceId}/search?q=${encodeURIComponent(q)}&limit=8`, token);
+        if (seq === suggestSeq.current) { setSuggest(r.results); setSuggestIdx(-1); }
+      } catch {
+        if (seq === suggestSeq.current) setSuggest([]);
+      }
+    }, 180);
+    return () => clearTimeout(t);
+  }, [searchQ, picker, token]);
 
   const loadPickers = useCallback(async (): Promise<Picker[] | null> => {
     if (!token) return null;
@@ -263,12 +355,46 @@ function FilesInner() {
 
   // ── actions ──
 
+  function runFullSearch() {
+    if (!searchQ.trim() || !picker) return;
+    setSuggestOpen(false);
+    setSearchMode(true);
+    search(picker.deviceId, searchQ);
+  }
+
+  /** Jump to a suggestion: folders open directly, files open the folder
+   * that holds them. */
+  function openSuggestion(s: RemoteFileEntry) {
+    if (!picker) return;
+    const p = s.path ?? s.rel_path;
+    setSuggestOpen(false);
+    setSearchMode(false);
+    setSearchQ("");
+    setSuggest([]);
+    browse(picker.deviceId, s.is_dir ? p : (parentPath(p) ?? ""));
+  }
+
+  function startRename(e: RemoteFileEntry) {
+    const ext = e.is_dir ? "" : fileExt(e.name);
+    setRenaming(e);
+    setRenameTo(ext ? e.name.slice(0, -ext.length) : e.name);
+  }
+
+  /** Files keep their extension automatically: the input edits only the
+   * name part. Typing the extension anyway ("holiday.png") is tolerated. */
+  function renameTarget(e: RemoteFileEntry, typed: string): string {
+    const stem = typed.trim();
+    const ext = e.is_dir ? "" : fileExt(e.name);
+    if (!ext) return stem;
+    return stem.toLowerCase().endsWith(ext.toLowerCase()) ? stem : stem + ext;
+  }
+
   async function doRename() {
-    if (!picker || !renaming) return;
+    if (!picker || !renaming || !renameTo.trim()) return;
     const e = renaming;
     await filesFetch(`/api/v1/devices/${picker.deviceId}/rename`, token!, {
       method: "POST",
-      body: JSON.stringify({ path: e.path ?? e.rel_path, new_name: renameTo }),
+      body: JSON.stringify({ path: e.path ?? e.rel_path, new_name: renameTarget(e, renameTo) }),
     });
     setRenaming(null);
     searchMode ? search(picker.deviceId, searchQ) : browse(picker.deviceId, path);
@@ -402,19 +528,66 @@ function FilesInner() {
     } finally { setUploading(false); }
   }
 
-  async function convert(e: RemoteFileEntry) {
+  async function convert(e: RemoteFileEntry, to: string) {
     if (!picker) return;
     setError(null); setNotice(null);
+    setConvertBusy(to);
     try {
       const r = await apiFetch<{ name: string }>(
         `/api/v1/devices/${picker.deviceId}/convert`, token!, {
-          method: "POST", body: JSON.stringify({ path: e.path ?? e.rel_path }),
+          method: "POST", body: JSON.stringify({ path: e.path ?? e.rel_path, to }),
         });
+      setConverting(null);
       setNotice(`Converted — ${r.name} created next to the original.`);
-      browse(picker.deviceId, path);
+      searchMode ? search(picker.deviceId, searchQ) : browse(picker.deviceId, path);
     } catch (err) {
+      setConverting(null);
       setError(err instanceof Error ? err.message : "conversion failed");
+    } finally { setConvertBusy(null); }
+  }
+
+  /** Share to WhatsApp, Mail, AirDrop… via the OS share sheet. The file
+   * has to be fetched first, and browsers only open the share sheet from a
+   * fresh tap — so the download ends in a "ready to share" dialog whose
+   * button makes the actual navigator.share() call. */
+  async function share(e: RemoteFileEntry) {
+    const blob = await fetchBlob(e);
+    if (!blob) return;
+    const name = e.is_dir ? `${e.name}.zip` : e.name;
+    const ext = fileExt(name).slice(1).toLowerCase();
+    setShareReady(new File([blob], name, { type: MIME[ext] ?? "application/octet-stream" }));
+  }
+
+  async function doShare() {
+    const f = shareReady;
+    if (!f) return;
+    const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+    if (nav.share && nav.canShare?.({ files: [f] })) {
+      try {
+        await nav.share({ files: [f], title: f.name });
+        setShareReady(null);
+      } catch (err) {
+        // AbortError = user closed the share sheet; keep the dialog open
+        if ((err as DOMException)?.name !== "AbortError") {
+          saveBlob(f, f.name);
+          setShareReady(null);
+          setNotice("Sharing isn't available here — the file was downloaded instead.");
+        }
+      }
+      return;
     }
+    saveBlob(f, f.name);
+    setShareReady(null);
+    setNotice("This browser can't share files directly — the file was downloaded so you can share it from your device.");
+  }
+
+  function saveBlob(blob: Blob, name: string) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function download(e: RemoteFileEntry) {
@@ -489,7 +662,14 @@ function FilesInner() {
   }
 
   async function relayDownload(e: RemoteFileEntry) {
-    if (!picker || !token) return;
+    const blob = await fetchBlob(e);
+    if (blob) saveBlob(blob, e.is_dir ? `${e.name}.zip` : e.name);
+  }
+
+  /** Pull a file through the cloud relay into memory, with progress in
+   * the transfer center. Resolves null on failure/cancel (already shown). */
+  async function fetchBlob(e: RemoteFileEntry): Promise<Blob | null> {
+    if (!picker || !token) return null;
     const base = activeUrl();
     const t = transfers.begin(e.name, e.size ?? 0, "down");
     try {
@@ -515,16 +695,12 @@ function FilesInner() {
         received += value.length;
         transfers.progress(t.id, received);
       }
-      const url = URL.createObjectURL(new Blob(chunks as BlobPart[]));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = e.is_dir ? `${e.name}.zip` : e.name;
-      a.click();
-      URL.revokeObjectURL(url);
       transfers.finish(t.id);
+      return new Blob(chunks as BlobPart[], { type: res.headers.get("content-type") ?? "" });
     } catch (err) {
-      if (t.signal.aborted) return; // row already marked cancelled
-      transfers.fail(t.id, err instanceof Error ? err.message : "download failed");
+      if (!t.signal.aborted) // a cancelled row is already marked cancelled
+        transfers.fail(t.id, err instanceof Error ? err.message : "download failed");
+      return null;
     }
   }
 
@@ -601,9 +777,12 @@ function FilesInner() {
           <button className={item} disabled={offline} onClick={() => { download(e); setMenu(null); }}>
             <Download size={14} /> {dir ? "Download as ZIP" : "Download"}
           </button>
-          {!dir && /\.(docx?|odt|pptx?|xlsx?|txt|rtf)$/i.test(e.name) && (
-            <button className={item} disabled={offline} onClick={() => { convert(e); setMenu(null); }}>
-              <FileText size={14} /> Convert to PDF
+          <button className={item} disabled={offline} onClick={() => { share(e); setMenu(null); }}>
+            <Share2 size={14} /> Share…
+          </button>
+          {!dir && convertTargets(e.name).length > 0 && (
+            <button className={item} disabled={offline} onClick={() => { setConverting(e); setMenu(null); }}>
+              <FileText size={14} /> Convert…
             </button>
           )}
           <button className={item} onClick={() => { setTagEdit(e); setNewTag(""); setMenu(null); }}>
@@ -612,7 +791,7 @@ function FilesInner() {
           {canWrite && (
             <>
               <div className="my-1 h-px bg-[var(--color-border)]" />
-              <button className={item} disabled={!canEdit} onClick={() => { setRenaming(e); setRenameTo(e.name); setMenu(null); }}>
+              <button className={item} disabled={!canEdit} onClick={() => { startRename(e); setMenu(null); }}>
                 <Pencil size={14} /> Rename
               </button>
               {!dir && (
@@ -763,22 +942,63 @@ function FilesInner() {
           </nav>
         </div>
 
-        <form className="input order-3 flex w-full items-center gap-2 !py-[7px] sm:order-2 sm:w-64 lg:w-72"
-          onSubmit={(e) => { e.preventDefault(); if (searchQ.trim() && picker) { setSearchMode(true); search(picker.deviceId, searchQ); } }}>
-          <Search size={14} className="shrink-0 text-[var(--color-text-faint)]" />
-          <input className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
-            placeholder={`Search ${picker?.label ?? "files"}…`}
-            value={searchQ} onChange={(e) => setSearchQ(e.target.value)} />
-          {searchQ ? (
-            <button type="button" className="shrink-0 rounded p-0.5 text-[var(--color-text-faint)] hover:text-[var(--color-text)]"
-              title="Clear" onClick={() => {
-                setSearchQ("");
-                if (searchMode && picker) { setSearchMode(false); browse(picker.deviceId, path); }
-              }}>
-              <X size={13} />
-            </button>
-          ) : <kbd>Enter</kbd>}
-        </form>
+        <div className="relative order-3 w-full sm:order-2 sm:w-64 lg:w-72">
+          <form className="input flex w-full items-center gap-2 !py-[7px]"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (suggestOpen && suggestIdx >= 0 && suggest[suggestIdx]) { openSuggestion(suggest[suggestIdx]); return; }
+              runFullSearch();
+            }}>
+            <Search size={14} className="shrink-0 text-[var(--color-text-faint)]" />
+            <input className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+              placeholder={`Search ${picker?.label ?? "files"}…`}
+              value={searchQ}
+              onChange={(e) => { setSearchQ(e.target.value); setSuggestOpen(true); }}
+              onFocus={() => setSuggestOpen(true)}
+              onBlur={() => setSuggestOpen(false)}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") { e.preventDefault(); setSuggestOpen(true); setSuggestIdx((i) => Math.min(i + 1, suggest.length - 1)); }
+                else if (e.key === "ArrowUp") { e.preventDefault(); setSuggestIdx((i) => Math.max(i - 1, -1)); }
+                else if (e.key === "Escape") setSuggestOpen(false);
+              }}
+              role="combobox" aria-expanded={suggestOpen && suggest.length > 0} aria-autocomplete="list" />
+            {searchQ ? (
+              <button type="button" className="shrink-0 rounded p-0.5 text-[var(--color-text-faint)] hover:text-[var(--color-text)]"
+                title="Clear" onClick={() => {
+                  setSearchQ(""); setSuggest([]);
+                  if (searchMode && picker) { setSearchMode(false); browse(picker.deviceId, path); }
+                }}>
+                <X size={13} />
+              </button>
+            ) : <kbd>Enter</kbd>}
+          </form>
+          {suggestOpen && searchQ.trim() && suggest.length > 0 && (
+            <div role="listbox"
+              className="pop-in absolute left-0 right-0 top-full z-30 mt-1.5 overflow-hidden rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-2)] p-1 shadow-[0_18px_48px_-10px_rgba(0,0,0,0.8)]"
+              // mousedown would blur the input (closing the list) before click lands
+              onMouseDown={(ev) => ev.preventDefault()}>
+              {suggest.map((s, i) => (
+                <button key={s.path ?? s.rel_path} type="button" role="option" aria-selected={i === suggestIdx}
+                  onClick={() => openSuggestion(s)}
+                  onMouseEnter={() => setSuggestIdx(i)}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left ${
+                    i === suggestIdx ? "bg-[var(--color-surface-3)]" : ""}`}>
+                  <FileIcon name={s.name} isDir={s.is_dir} size={16} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px]"><Highlight text={s.name} q={searchQ.trim()} /></span>
+                    <span className="block truncate text-[10px] text-[var(--color-text-faint)]">
+                      {parentPath(s.path ?? s.rel_path)}
+                    </span>
+                  </span>
+                </button>
+              ))}
+              <button type="button" onClick={runFullSearch}
+                className="mt-0.5 flex w-full items-center gap-2 rounded-lg border-t border-[var(--color-border)] px-2.5 py-2 text-left text-[12px] text-[var(--color-accent)] hover:bg-[var(--color-surface-3)]">
+                <Search size={13} /> See all results for “{searchQ.trim()}”
+              </button>
+            </div>
+          )}
+        </div>
 
         <div className="segmented order-2 !p-0.5 sm:order-3">
           <button className={`tab !px-2 !py-1.5 ${viewMode === "grid" ? "tab-active" : ""}`}
@@ -1188,6 +1408,55 @@ function FilesInner() {
           </div>
         </Modal>
       )}
+      {converting && (
+        <Modal title="Convert to…" onClose={() => !convertBusy && setConverting(null)}
+          subtitle="A converted copy is saved next to the original — the original is not changed.">
+          <p className="mb-3 flex items-center gap-2 truncate text-xs text-[var(--color-text-dim)]">
+            <FileIcon name={converting.name} size={16} /> <span className="truncate">{converting.name}</span>
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            {convertTargets(converting.name).map((fmt) => (
+              <button key={fmt} disabled={!!convertBusy}
+                onClick={() => convert(converting, fmt)}
+                className="flex items-center gap-2.5 rounded-xl border border-[var(--color-border)] p-2.5 text-left transition-colors hover:border-[var(--color-accent)] hover:bg-[rgba(139,92,246,0.06)] disabled:opacity-50">
+                {convertBusy === fmt ? <Spinner size={16} /> : <FileIcon name={`x.${fmt}`} size={18} />}
+                <span className="min-w-0">
+                  <span className="block text-[13px] font-semibold uppercase">{fmt}</span>
+                  <span className="block truncate text-[10px] text-[var(--color-text-faint)]">
+                    {convertBusy === fmt ? "Converting…" : FORMAT_LABEL[fmt] ?? fmt}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+          {!/\.(png|jpe?g|webp|bmp|gif|tiff?)$/i.test(converting.name) && (
+            <p className="mt-3 text-[11px] leading-snug text-[var(--color-text-faint)]">
+              Document conversion uses LibreOffice on that computer (free from libreoffice.org).
+            </p>
+          )}
+        </Modal>
+      )}
+      {shareReady && (
+        <Modal title="Ready to share" onClose={() => setShareReady(null)}
+          footer={
+            <>
+              <button className="btn btn-ghost" onClick={() => setShareReady(null)}>Cancel</button>
+              <button className="btn btn-primary" onClick={doShare}>
+                <Share2 size={14} /> Share
+              </button>
+            </>
+          }>
+          <div className="flex items-center gap-3">
+            <FileIcon name={shareReady.name} size={28} />
+            <div className="min-w-0">
+              <div className="truncate text-sm font-medium">{shareReady.name}</div>
+              <div className="text-[11px] text-[var(--color-text-faint)]">
+                {formatBytes(shareReady.size)} · send it to WhatsApp, Mail, AirDrop and more
+              </div>
+            </div>
+          </div>
+        </Modal>
+      )}
       {tagEdit && (
         <Modal title="Add tag" onClose={() => setTagEdit(null)}>
           <p className="mb-3 truncate text-xs text-[var(--color-text-dim)]">{tagEdit.name}</p>
@@ -1203,9 +1472,18 @@ function FilesInner() {
         <Modal title="Rename" onClose={() => setRenaming(null)}>
           <p className="mb-3 truncate text-xs text-[var(--color-text-dim)]">{renaming.name}</p>
           <div className="flex gap-2">
-            <input className="input flex-1" autoFocus value={renameTo}
-              onChange={(e) => setRenameTo(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && doRename()} />
+            <label className="input flex min-w-0 flex-1 cursor-text items-center gap-1">
+              <input className="min-w-0 flex-1 bg-transparent outline-none" autoFocus value={renameTo}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => setRenameTo(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && doRename()} />
+              {!renaming.is_dir && fileExt(renaming.name) && (
+                // the extension is kept automatically — shown, not editable
+                <span className="shrink-0 text-[var(--color-text-faint)]" title="The file type is kept automatically">
+                  {fileExt(renaming.name)}
+                </span>
+              )}
+            </label>
             <button className="btn btn-primary" onClick={doRename} disabled={!renameTo.trim()}>Rename</button>
           </div>
         </Modal>

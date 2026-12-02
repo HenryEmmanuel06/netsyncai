@@ -345,3 +345,36 @@ async def test_download_file_without_dest_device_has_empty_meta(rw_ctx, sample_t
     })
     begin = next(m for m in sent.msgs if m.type is MessageType.TRANSFER_BEGIN)
     assert not begin.payload.get("meta", {}).get("dest_device")
+
+
+async def test_convert_image_png_to_jpg_and_pdf(rw_ctx, sample_tree):
+    from PIL import Image
+    src = sample_tree / "docs" / "logo.png"
+    Image.new("RGBA", (40, 30), (255, 0, 0, 128)).save(src)
+    res = await HANDLERS["convert_document"](rw_ctx, {"path": str(src), "to": "jpg"})
+    assert res["name"] == "logo.jpg"
+    with Image.open(res["created"]) as im:
+        assert im.format == "JPEG" and im.size == (40, 30)
+    res = await HANDLERS["convert_document"](rw_ctx, {"path": str(src), "to": "pdf"})
+    assert Path(res["created"]).read_bytes().startswith(b"%PDF")
+    # converting again never overwrites
+    res2 = await HANDLERS["convert_document"](rw_ctx, {"path": str(src), "to": "jpg"})
+    assert res2["name"] == "logo (1).jpg"
+
+
+async def test_convert_rejects_same_or_unsupported_format(rw_ctx, sample_tree):
+    from PIL import Image
+    src = sample_tree / "docs" / "pic.png"
+    Image.new("RGB", (4, 4)).save(src)
+    for bad in ("png", "docx"):
+        with pytest.raises(OpDenied, match="can't convert"):
+            await HANDLERS["convert_document"](rw_ctx, {"path": str(src), "to": bad})
+
+
+def test_conversion_targets_exclude_current_format():
+    from conversion.converter import targets_for
+    assert "pdf" not in targets_for(Path("a.pdf"))
+    assert {"docx", "pptx"} <= set(targets_for(Path("a.pdf")))
+    assert "jpg" not in targets_for(Path("a.jpeg"))
+    assert "png" in targets_for(Path("a.jpeg"))
+    assert "docx" not in targets_for(Path("a.docx")) and "pdf" in targets_for(Path("a.docx"))

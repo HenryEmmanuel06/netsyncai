@@ -383,17 +383,8 @@ async def op_send_file(ctx: AgentContext, args: dict) -> dict:
 
 
 def _soffice() -> str | None:
-    p = shutil.which("soffice") or shutil.which("soffice.exe")
-    if p:
-        return p
-    for cand in (
-        r"C:\Program Files\LibreOffice\program\soffice.exe",
-        r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
-        "/Applications/LibreOffice.app/Contents/MacOS/soffice",
-    ):
-        if os.path.exists(cand):
-            return cand
-    return None
+    from conversion.converter import find_soffice
+    return find_soffice()
 
 
 async def op_sys_info(ctx: AgentContext, args: dict) -> dict:
@@ -418,33 +409,39 @@ async def op_sys_info(ctx: AgentContext, args: dict) -> dict:
 
 
 async def op_convert_document(ctx: AgentContext, args: dict) -> dict:
-    """Convert a document to PDF via LibreOffice headless (agent-side —
-    the file never leaves the machine)."""
+    """Convert a file to another format next to the original (agent-side —
+    the file never leaves the machine). Images use Pillow; documents and
+    PDFs use LibreOffice headless. Never overwrites an existing file."""
+    from conversion.converter import (
+        IMAGE_EXTS, ConversionError, convert_image, convert_with_soffice,
+        ext_of, targets_for, unique_dest,
+    )
+
     src = ctx.check_path(args["path"], write=True)
     if not src.is_file():
         raise OpDenied("not a file")
-    fmt = args.get("to", "pdf").lower()
-    if fmt != "pdf":
-        raise OpDenied("only pdf conversion is supported")
-    exe = _soffice()
-    if not exe:
-        raise OpDenied("LibreOffice is not installed on this computer")
-    proc = await asyncio.create_subprocess_exec(
-        exe, "--headless", "--convert-to", "pdf", "--outdir",
-        str(src.parent), str(src),
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-    )
+    to = str(args.get("to") or "pdf").lower().lstrip(".")
+    allowed = targets_for(src)
+    # unknown source types still get the historical "anything → pdf" path
+    if to not in allowed and not (to == "pdf" and not allowed):
+        raise OpDenied(f"can't convert .{ext_of(src) or '?'} to .{to}")
+    dest = unique_dest(src.parent, src.stem, to)
     try:
-        out, err = await asyncio.wait_for(proc.communicate(), 120)
-    except TimeoutError:
-        proc.kill()
-        raise OpDenied("conversion timed out")
-    target = src.with_suffix(".pdf")
-    if proc.returncode != 0 or not target.exists():
-        detail = (err or out).decode(errors="replace").strip()[:200]
-        raise OpDenied(f"conversion failed: {detail or 'unknown error'}")
-    return {"created": str(target), "name": target.name,
-            "size": target.stat().st_size}
+        if ext_of(src) in IMAGE_EXTS:
+            try:
+                await asyncio.to_thread(convert_image, src, to, dest)
+            except Exception as exc:
+                dest.unlink(missing_ok=True)
+                raise OpDenied(f"conversion failed: {exc}") from exc
+        else:
+            exe = _soffice()
+            if not exe:
+                raise OpDenied("LibreOffice is not installed on this computer — "
+                               "install it (free, libreoffice.org) to convert documents")
+            await convert_with_soffice(exe, src, to, dest)
+    except ConversionError as exc:
+        raise OpDenied(str(exc)) from exc
+    return {"created": str(dest), "name": dest.name, "size": dest.stat().st_size}
 
 
 # ── LAN-direct transfers ─────────────────────────────────────────────────────

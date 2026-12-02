@@ -220,29 +220,41 @@ def search_files(
 
     `rel_path` is relative to its indexed folder; `path` is absolute and is
     what remote operations (download/rename/…) must be given."""
-    if query.strip():
-        sql = """
-            SELECT f.file_id, f.rel_path, f.name, f.ext, f.size, f.mtime,
-                   f.sha256, f.folder_id, d.path AS root
-            FROM files_fts
-            JOIN files f ON f.id = files_fts.rowid
-            JOIN indexed_folders d ON d.id = f.folder_id
-            WHERE files_fts MATCH ? AND f.deleted = 0 AND d.access != 'none'
+    q = query.strip()
+    cols = """
+        SELECT f.file_id, f.rel_path, f.name, f.ext, f.size, f.mtime,
+               f.sha256, f.folder_id, d.path AS root
+        FROM files f JOIN indexed_folders d ON d.id = f.folder_id
+        WHERE f.deleted = 0 AND d.access != 'none'
+    """
+    if q:
+        # three tiers, best first:
+        #   0  name starts with the query        "am" → "Amazon.pdf"
+        #   1  a word in the name/path starts with it (FTS prefix)
+        #   2  name merely contains it anywhere   "am" → "program.txt"
+        # LIKE is case-insensitive for ASCII in SQLite.
+        like = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        fts_ids = "SELECT rowid FROM files_fts WHERE files_fts MATCH ?"
+        sql = cols + f"""
+            AND (f.name LIKE ? ESCAPE '\\' OR f.id IN ({fts_ids}))
         """
-        params: list = [_fts_query(query)]
+        params: list = [f"%{like}%", _fts_query(q)]
+        order = f"""
+            ORDER BY CASE
+                WHEN f.name LIKE ? ESCAPE '\\' THEN 0
+                WHEN f.id IN ({fts_ids}) THEN 1
+                ELSE 2 END,
+              length(f.name), f.name
+        """
+        order_params: list = [f"{like}%", _fts_query(q)]
     else:
-        sql = """
-            SELECT f.file_id, f.rel_path, f.name, f.ext, f.size, f.mtime,
-                   f.sha256, f.folder_id, d.path AS root
-            FROM files f JOIN indexed_folders d ON d.id = f.folder_id
-            WHERE f.deleted = 0 AND d.access != 'none'
-        """
-        params = []
+        sql, params = cols, []
+        order, order_params = " ORDER BY f.name", []
     if ext:
         sql += " AND f.ext = ?"
         params.append(ext if ext.startswith(".") else f".{ext}")
-    sql += " ORDER BY f.name LIMIT ? OFFSET ?"
-    params += [limit, offset]
+    sql += order + " LIMIT ? OFFSET ?"
+    params += order_params + [limit, offset]
     out = []
     for r in conn.execute(sql, params).fetchall():
         row = dict(r)
