@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Ban, Check, Eye, FileText, Folder, FolderPlus, Inbox, Lock, Pencil,
-  Search, ShieldCheck, UserPlus, X,
+  Search, Share2, ShieldCheck, UserPlus, X,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
@@ -85,6 +85,10 @@ export default function PermissionsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState<SharedFolder | null>(null);
+  // "share this folder on NetSync?" — from the detail dialog or the picker
+  const [confirmShare, setConfirmShare] = useState<{
+    deviceId: string; path: string; label: string; from: "detail" | "picker";
+  } | null>(null);
   const [filter, setFilter] = useState("");
   const [tab, setTab] = useState<"folders" | "requests" | "blocked">("folders");
   const [requests, setRequests] = useState<{ incoming: AccessRequest[]; outgoing: AccessRequest[] } | null>(null);
@@ -180,25 +184,38 @@ export default function PermissionsPage() {
     return () => { live = false; };
   }, [pickDevice, token]);
 
-  /** Pick a device-shared folder: create its share record (if needed) and
-   *  select it so the owner can grant colleagues access. */
-  async function shareRoot(r: SharedFolderInfo, existing?: SharedFolder) {
+  /** Picker row: a folder already shared on NetSync opens its detail; one
+   *  that isn't asks for confirmation first. */
+  async function pickRoot(r: SharedFolderInfo, existing?: SharedFolder) {
+    if (!existing) {
+      setConfirmShare({ deviceId: pickDevice, path: r.path,
+                        label: r.label || basename(r.path), from: "picker" });
+      return;
+    }
+    setShareOpen(false); setPickDevice("");
+    setSelectedKey(`f:${existing.device_id}:${normPath(r.path)}`);
+  }
+
+  /** Create the share record. Nobody gains access from this alone —
+   *  access only comes from the grants the owner adds afterwards. */
+  async function confirmShareFolder() {
+    const c = confirmShare;
+    if (!c) return;
     setBusy(true); setError(null);
     try {
-      if (!existing) {
-        await apiFetch("/api/v1/sharing", token!, {
-          method: "POST",
-          body: JSON.stringify({
-            device_id: pickDevice, root_path: r.path,
-            label: r.label || basename(r.path),
-          }),
-        });
-      }
+      await apiFetch("/api/v1/sharing", token!, {
+        method: "POST",
+        body: JSON.stringify({ device_id: c.deviceId, root_path: c.path, label: c.label }),
+      });
       await load();
-      setShareOpen(false); setPickDevice("");
-      setSelectedKey(`f:${pickDevice}:${normPath(r.path)}`);
-    } catch (e) { setError(e instanceof Error ? e.message : "could not share"); }
-    finally { setBusy(false); }
+      setConfirmShare(null);
+      // from the detail dialog, go straight on to adding someone; from the
+      // picker, stay so the row visibly flips to "Sharing"
+      if (c.from === "detail") { setAddOpen(true); setRole("viewer"); }
+    } catch (e) {
+      setConfirmShare(null);
+      setError(e instanceof Error ? e.message : "could not share");
+    } finally { setBusy(false); }
   }
 
   async function addGrant() {
@@ -631,7 +648,16 @@ export default function PermissionsPage() {
                   Delegating — the owner stays in control
                 </span>
               )}
-              {(selected || sharedIsManager) && (
+              {selected && !selected.share && (
+                <button className="btn btn-primary"
+                  onClick={() => setConfirmShare({
+                    deviceId: selected.deviceId, path: selected.path,
+                    label: selected.label, from: "detail",
+                  })}>
+                  <Share2 size={14} /> Share folder
+                </button>
+              )}
+              {((selected?.share) || sharedIsManager) && (
                 <button className="btn btn-primary"
                   onClick={() => { setAddOpen((o) => !o); setRole("viewer"); setError(null); }}>
                   <UserPlus size={14} /> Add User
@@ -645,7 +671,14 @@ export default function PermissionsPage() {
             </div>
           </div>
 
-          {(selected || sharedIsManager) && (
+          {selected && !selected.share && (
+            <p className="mt-4 rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-surface-2)] px-4 py-6 text-center text-xs leading-relaxed text-[var(--color-text-dim)]">
+              This folder isn't shared on NetSync yet.<br />
+              Share it to start choosing who can see it and what they can do.
+            </p>
+          )}
+
+          {((selected?.share) || sharedIsManager) && (
             <div className="mt-4 overflow-hidden rounded-lg border border-[var(--color-border)]">
               <table className="w-full text-sm">
                 <thead>
@@ -688,7 +721,7 @@ export default function PermissionsPage() {
                   ))}
                   {grants.length === 0 && (
                     <tr><td colSpan={4} className="px-4 py-8 text-center text-xs text-[var(--color-text-dim)]">
-                      {selected ? "Only you can see this folder — add a user to share it."
+                      {selected ? "Shared on NetSync — only you can see it until you add a user."
                                 : "No one else has access yet — invite someone."}
                     </td></tr>
                   )}
@@ -781,7 +814,7 @@ export default function PermissionsPage() {
                     return (
                       <button key={r.path} disabled={busy}
                         className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-[var(--color-surface-2)] disabled:opacity-60"
-                        onClick={() => shareRoot(r, existing)}>
+                        onClick={() => pickRoot(r, existing)}>
                         {FILE_ROOT_RE.test(r.label || r.path)
                           ? <FileText size={14} className="shrink-0 text-[var(--color-text-dim)]" />
                           : <Folder size={14} className="shrink-0 text-[var(--color-warn)]" />}
@@ -810,6 +843,21 @@ export default function PermissionsPage() {
 
           {error && <p className="mt-2 text-xs text-[var(--color-danger)]">{error}</p>}
         </Modal>
+      )}
+
+      {confirmShare && (
+        <ConfirmDialog
+          title={`Share “${confirmShare.label}” on NetSync?`}
+          body={
+            (confirmShare.from === "picker"
+              ? "This changes the folder from “Full access” to a shared folder you manage here. "
+              : "")
+            + "Sharing doesn't make it visible to anyone automatically — you decide who can see it and what they can do by adding users and assigning roles."
+          }
+          confirmLabel="Share folder" busy={busy}
+          onConfirm={confirmShareFolder}
+          onCancel={() => setConfirmShare(null)}
+        />
       )}
 
       {confirmStop && (
