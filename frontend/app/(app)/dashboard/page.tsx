@@ -132,8 +132,8 @@ function DashboardInner() {
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-[1.6rem] font-semibold leading-tight tracking-[-0.02em]">
+        <div className="min-w-0">
+          <h1 className="break-words text-[1.6rem] font-semibold leading-tight tracking-[-0.02em]">
             {greeting}, {firstName}
           </h1>
           <p className="mt-1.5 text-sm text-[var(--color-text-dim)]">
@@ -162,7 +162,7 @@ function DashboardInner() {
         <Search size={16} className="shrink-0 text-[var(--color-text-faint)]" />
         <input value={q} onChange={(e) => setQ(e.target.value)}
           placeholder="Search files across all your computers…"
-          className="flex-1 bg-transparent text-sm outline-none" />
+          className="min-w-0 flex-1 bg-transparent text-sm outline-none" />
         <button className="btn btn-primary !rounded-xl" disabled={searching || !q.trim()}>
           {searching ? <Spinner size={14} /> : <Search size={14} />} Search
         </button>
@@ -186,8 +186,9 @@ function DashboardInner() {
           {allResults.map((d) => (
             <div key={d.device_id}>
               <div className="flex items-center gap-2 bg-[rgba(0,0,0,0.2)] px-4 py-2 text-xs font-semibold text-[var(--color-text-dim)]">
-                <StatusDot status={d.status} /> {d.device_name}
-                <span className="pill ml-1">{d.results.length}</span>
+                <StatusDot status={d.status} />
+                <span className="min-w-0 flex-1 truncate">{d.device_name}</span>
+                <span className="pill shrink-0">{d.results.length}</span>
               </div>
               {d.results.slice(0, 10).map((f) => (
                 <a key={f.path}
@@ -221,7 +222,7 @@ function DashboardInner() {
                   <div className="mt-3 w-full truncate text-center text-sm font-semibold">
                     {s.label || basename(s.root_path)}
                   </div>
-                  <span className="pill mt-1.5">{s.device_name || "your computer"}</span>
+                  <span className="pill mt-1.5 max-w-full truncate">{s.device_name || "your computer"}</span>
                 </div>
                 <div className="space-y-1.5 border-t border-[var(--color-border)] bg-[rgba(0,0,0,0.15)] px-4 py-3 text-[11px]">
                   <div className="flex justify-between">
