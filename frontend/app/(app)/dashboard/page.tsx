@@ -242,8 +242,8 @@ function DashboardInner() {
         </div>
       )}
 
-      <div className="mt-6 grid gap-4 lg:grid-cols-2">
-        <div className="card p-5">
+      <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="card min-w-0 p-5">
           <CardHeader title="Connected computers" count={devices.length}
             action={<Link href="/devices" className="text-xs font-medium text-[var(--color-accent)] hover:underline">View all</Link>} />
           <div className="space-y-2">
@@ -273,7 +273,7 @@ function DashboardInner() {
           </div>
         </div>
 
-        <div className="card p-5">
+        <div className="card min-w-0 p-5">
           <CardHeader title="Recent activity"
             action={<Link href="/activity" className="text-xs font-medium text-[var(--color-accent)] hover:underline">View all</Link>} />
           <div className="relative">

@@ -1024,7 +1024,7 @@ function FilesInner() {
       )}
 
       {/* two-pane: device tree + entries */}
-      <div className="grid gap-4 lg:grid-cols-[230px_1fr]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[230px_1fr]">
         <div className="card hidden max-h-[calc(100vh-15.5rem)] self-start overflow-y-auto p-2 lg:block">
           {pickers.filter((p) => !p.shared).map((p) => (
             <div key={p.id}>

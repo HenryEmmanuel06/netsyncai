@@ -56,7 +56,7 @@ export default function SettingsPage() {
   return (
     <div>
       <PageHeader title="Settings" subtitle="Configure your account, agent, and application preferences." />
-      <div className="grid gap-5 md:grid-cols-[200px_1fr]">
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-[200px_1fr]">
         {/* section nav */}
         <div className="space-y-1">
           {SECTIONS.map((s) => (

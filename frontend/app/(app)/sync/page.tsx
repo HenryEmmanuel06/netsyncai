@@ -535,7 +535,7 @@ export default function SyncPage() {
           Nothing {tab} right now.
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {sessions.filter((s) => inTab(s, tab)).map((s) => (
             <SessionCard key={s.id} s={s} token={token!} deviceName={deviceName}
               ownIds={ownIds} onAction={action} onStop={setStopTarget} />
@@ -561,7 +561,7 @@ export default function SyncPage() {
               </button>
             </>
           }>
-          <div className="grid items-stretch gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+          <div className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
             {/* side A */}
             <div className="well min-w-0 space-y-3 p-3.5">
               <div className="flex items-center gap-2">
@@ -686,7 +686,7 @@ export default function SyncPage() {
 
           <div className="mt-4">
             <label className="field-label">How changes are applied</label>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {[
                 { key: "live", icon: <Zap size={15} />, title: "Live", desc: "Changes are copied automatically within seconds." },
                 { key: "review", icon: <Eye size={15} />, title: "Review", desc: "Incoming changes are staged so you can check them first." },

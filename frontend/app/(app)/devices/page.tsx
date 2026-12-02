@@ -418,7 +418,7 @@ export default function DevicesPage() {
           action={<button className="btn btn-primary" onClick={() => setPairOpen(true)}>Add this computer</button>}
         />
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {devices.map((d) => {
             const on = d.status === "online";
             return (

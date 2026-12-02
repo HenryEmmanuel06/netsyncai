@@ -736,7 +736,7 @@ export default function PermissionsPage() {
               <input className="input w-full" value={subject} autoFocus
                 placeholder="Colleague's email, @handle, or user ID"
                 onChange={(e) => setSubject(e.target.value)} />
-              <div className="mt-3 grid gap-2 sm:grid-cols-3">
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
                 {ROLES.map((r) => {
                   const locked = (selectedReadOnly && r.key !== "viewer")
                     || (sharedIsManager && r.key === "manager");

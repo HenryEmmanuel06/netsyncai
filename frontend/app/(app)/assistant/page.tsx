@@ -96,7 +96,7 @@ export default function AssistantPage() {
             <p className="mt-2 text-sm text-[var(--color-text-dim)]">
               Describe a file task — I plan validated steps across your computers.
             </p>
-            <div className="mt-6 grid gap-2.5 sm:grid-cols-2">
+            <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {SUGGESTIONS.map((s) => (
                 <button key={s.label} onClick={() => setPrompt(s.prompt)}
                   className="card card-hover flex items-center gap-3 p-3.5 text-left text-sm">
