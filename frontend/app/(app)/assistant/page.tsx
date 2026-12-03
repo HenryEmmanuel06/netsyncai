@@ -242,6 +242,17 @@ export default function AssistantPage() {
     inputRef.current?.focus();
   }
 
+  /** Close the picker and erase the "@frag" text — it was a filter, not
+   * content; nothing about it belongs in the sentence. */
+  function dropMention() {
+    if (mention) {
+      const caret = inputRef.current?.selectionStart ?? prompt.length;
+      setPrompt((p) => p.slice(0, mention.start) + p.slice(caret));
+    }
+    setMention(null);
+    setFileItems([]);
+  }
+
   function onChange(e: React.ChangeEvent<HTMLInputElement>) {
     setPrompt(e.target.value);
     const m = activeMention(e.target.value, e.target.selectionStart ?? 0);
@@ -259,7 +270,7 @@ export default function AssistantPage() {
     if (!open) return;
     if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(s + 1, items.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
-    else if (e.key === "Escape") { setMention(null); setFileItems([]); }
+    else if (e.key === "Escape") { e.preventDefault(); dropMention(); }
     else if (e.key === "Enter" || e.key === "Tab") {
       if (items[sel]) { e.preventDefault(); pick(items[sel]); }
     }
@@ -282,12 +293,23 @@ export default function AssistantPage() {
     e.preventDefault();
     // (Enter-with-open-panel picks instead — onKeyDown preventDefaults it,
     // so reaching here always means "send")
+    // an open "@frag" at send time is a filter, not content — drop it and
+    // shift later chip anchors left by its length
+    let p = prompt;
+    let dropAt = -1, dropLen = 0;
+    if (mention) {
+      const caret = inputRef.current?.selectionStart ?? prompt.length;
+      dropAt = mention.start;
+      dropLen = caret - mention.start;
+      p = prompt.slice(0, dropAt) + prompt.slice(caret);
+    }
     // splice each chip's ref back at the spot its @ was typed, so the
     // assembled prompt keeps the user's word order — descending anchors
     // keep earlier positions valid while we insert
-    let p = prompt;
     for (const m of [...mentions].sort((a, b) => (b.at ?? 0) - (a.at ?? 0))) {
-      const at = Math.min(m.at ?? p.length, p.length);
+      let at = m.at ?? p.length;
+      if (dropAt >= 0 && at > dropAt) at -= dropLen;
+      at = Math.max(0, Math.min(at, p.length));
       const pre = p.slice(0, at), post = p.slice(at);
       p = `${pre}${pre && !pre.endsWith(" ") ? " " : ""}${m.ref} ${post}`;
     }
@@ -545,7 +567,7 @@ export default function AssistantPage() {
               value={prompt}
               onChange={onChange}
               onKeyDown={onKeyDown}
-              onBlur={() => setTimeout(() => { setMention(null); setFileItems([]); }, 150)}
+              onBlur={() => setTimeout(dropMention, 150)}
               placeholder={mentions.length ? "" : "e.g. 'add @report.pdf to @uche's @Videos folder'"}
               className="min-w-[90px] flex-1 bg-transparent text-sm outline-none" />
             <button type="submit" className="btn btn-primary ml-auto !px-3 !py-2" aria-label="Send"
