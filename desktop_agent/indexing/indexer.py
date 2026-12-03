@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import sqlite3
 import uuid
 from dataclasses import dataclass
@@ -260,6 +261,78 @@ def search_files(
         row = dict(r)
         row["path"] = str(Path(row.pop("root")) / row["rel_path"])
         out.append(row)
+    return out
+
+
+_TOKEN_SPLIT = re.compile(r"[^0-9a-z]+")
+
+
+def match_tier(name: str, rel_path: str, ext: str, q: str) -> int | None:
+    """Rank like search_files' SQL ordering: 0 = name starts with q,
+    1 = a word in the FTS columns (name/rel_path/ext) starts with q,
+    2 = name merely contains q. None = no match."""
+    n = name.lower()
+    if n.startswith(q):
+        return 0
+    if any(t.startswith(q)
+           for t in _TOKEN_SPLIT.split(f"{n}\\{rel_path.lower()}\\{ext.lower()}")):
+        return 1
+    return 2 if q in n else None
+
+
+def live_search_files(
+    conn: sqlite3.Connection,
+    query: str,
+    ext: str | None = None,
+) -> list[dict]:
+    """Filesystem scan over shared roots for query hits the index hasn't
+    seen yet — a file dropped or uploaded between reindex passes (~10 min)
+    stays searchable. Same row shape as search_files; file_id/sha256 are
+    None until the periodic index picks the file up."""
+    q = query.strip().lower()
+    if not q:
+        return []
+    want_ext = (
+        (ext if ext.startswith(".") else f".{ext}").lower() if ext else None
+    )
+    out: list[dict] = []
+
+    def _hit(root_path: Path, folder_id: int, full: Path, rel: str) -> None:
+        suffix = full.suffix.lower()
+        if want_ext and suffix != want_ext:
+            return
+        if match_tier(full.name, rel, suffix, q) is None:
+            return
+        try:
+            st = full.stat()
+        except OSError:
+            return
+        out.append({
+            "file_id": None, "rel_path": rel, "name": full.name, "ext": suffix,
+            "size": st.st_size, "mtime": st.st_mtime, "sha256": None,
+            "folder_id": folder_id, "path": str(full),
+        })
+
+    for f in conn.execute(
+        "SELECT id, path FROM indexed_folders WHERE access != 'none'"
+    ).fetchall():
+        root = Path(f["path"])
+        if root.is_file():
+            _hit(root, f["id"], root, root.name)
+            continue
+        if not root.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in DEFAULT_IGNORES]
+            for fn in filenames:
+                if fn in DEFAULT_IGNORES or ignored_file_name(fn):
+                    continue
+                full = Path(dirpath) / fn
+                try:
+                    rel = str(full.relative_to(root))
+                except ValueError:
+                    continue
+                _hit(root, f["id"], full, rel)
     return out
 
 

@@ -68,6 +68,19 @@ async def test_search(rw_ctx):
     assert res["results"][0]["name"] == "proposal.docx"
 
 
+async def test_search_finds_file_added_after_indexing(rw_ctx, sample_tree):
+    """Index refresh is periodic — a just-uploaded file must still hit."""
+    (sample_tree / "docs" / "CSC_398_SIWES.pdf").write_bytes(b"%PDF fresh")
+    res = await HANDLERS["search_files"](rw_ctx, {"query": "csc"})
+    assert [r["name"] for r in res["results"]] == ["CSC_398_SIWES.pdf"]
+
+
+async def test_search_live_merge_no_duplicates(rw_ctx, sample_tree):
+    """An already-indexed file must not appear twice (index + live scan)."""
+    res = await HANDLERS["search_files"](rw_ctx, {"query": "report"})
+    assert [r["name"] for r in res["results"]] == ["report.pdf"]
+
+
 # ── write-op access control ─────────────────────────────────────────────────
 
 async def test_rename_on_readwrite(rw_ctx, sample_tree):

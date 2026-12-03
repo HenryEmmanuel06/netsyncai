@@ -22,7 +22,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from indexing.indexer import index_folder, search_files
+from indexing.indexer import (
+    index_folder, live_search_files, match_tier, search_files,
+)
 from security.paths import AllowedRoots, PathSecurityError
 
 log = logging.getLogger("netsync.ops")
@@ -165,14 +167,27 @@ async def op_browse_folder(ctx: AgentContext, args: dict) -> dict:
 
 
 async def op_search_files(ctx: AgentContext, args: dict) -> dict:
-    return {
-        "results": search_files(
-            ctx.conn,
-            args.get("query", ""),
-            ext=args.get("ext"),
-            limit=args.get("limit", 50),
-        )
-    }
+    query = args.get("query", "")
+    ext = args.get("ext")
+    limit = args.get("limit", 50)
+    hits = search_files(ctx.conn, query, ext=ext, limit=limit)
+    q = query.strip().lower()
+    if not q:
+        return {"results": hits}
+    # the index only refreshes periodically — merge a live disk scan so a
+    # file just dropped or uploaded into a share is searchable right away
+    seen = {os.path.normcase(r["path"]) for r in hits}
+    for r in live_search_files(ctx.conn, query, ext=ext):
+        if os.path.normcase(r["path"]) not in seen:
+            seen.add(os.path.normcase(r["path"]))
+            hits.append(r)
+
+    def _key(r: dict):
+        t = match_tier(r["name"], r["rel_path"], r["ext"], q)
+        return (2 if t is None else t, len(r["name"]), r["name"].lower())
+
+    hits.sort(key=_key)
+    return {"results": hits[:limit]}
 
 
 def _zip_dir(root: Path, dest: Path) -> None:

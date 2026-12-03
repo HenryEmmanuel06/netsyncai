@@ -1,6 +1,7 @@
 from indexing.indexer import (
     index_folder,
     list_folder_children,
+    live_search_files,
     register_folder,
     search_files,
 )
@@ -119,7 +120,7 @@ def test_search_single_letter_and_substring_ranking(conn, tmp_path):
     # one letter: names starting with it come first (shortest first)
     names = [h["name"] for h in search_files(conn, "a")]
     assert names[:2] == ["a.txt", "Amazon_invoice.pdf"]
-    assert "Banana.docx" in names            # contains "a" — still suggested
+    assert "Banana.docx" in names            # contains "a" ï¿½ still suggested
 
     # "am": starts-with, then word-prefix, then anywhere-in-the-name
     names = [h["name"] for h in search_files(conn, "am")]
@@ -127,6 +128,33 @@ def test_search_single_letter_and_substring_ranking(conn, tmp_path):
     assert names.index("my amp.png") < names.index("program_notes.txt")
     assert "program_notes.txt" in names
     assert "zebra.md" not in names
+
+
+def test_live_search_finds_file_added_after_indexing(conn, sample_tree):
+    """A file dropped into a shared folder after indexing must still be
+    findable â€” the live scan covers the gap to the next reindex pass."""
+    _indexed(conn, sample_tree)
+    assert search_files(conn, "csc") == []
+    (sample_tree / "docs" / "CSC_398_SIWES.pdf").write_bytes(b"%PDF fresh")
+
+    hits = live_search_files(conn, "csc")
+    assert [h["name"] for h in hits] == ["CSC_398_SIWES.pdf"]
+    assert hits[0]["file_id"] is None            # not indexed yet
+    assert hits[0]["path"].endswith("CSC_398_SIWES.pdf")
+
+
+def test_live_search_ignores_default_dirs(conn, sample_tree):
+    _indexed(conn, sample_tree)
+    (sample_tree / "node_modules" / "junk" / "csc_thing.js").write_text("x")
+    assert live_search_files(conn, "csc") == []
+
+
+def test_live_search_ext_filter(conn, sample_tree):
+    _indexed(conn, sample_tree)
+    (sample_tree / "csc_notes.md").write_text("x")
+    (sample_tree / "docs" / "CSC_398_SIWES.pdf").write_bytes(b"%PDF")
+    assert {h["name"] for h in live_search_files(conn, "csc", ext="pdf")} \
+        == {"CSC_398_SIWES.pdf"}
 
 
 def test_search_like_wildcards_are_literal(conn, tmp_path):
