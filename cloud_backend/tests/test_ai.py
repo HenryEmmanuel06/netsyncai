@@ -296,6 +296,20 @@ def test_search_files_accepts_path_scope():
     validate_steps(steps)
 
 
+def test_guess_query_all_the_pdf_files():
+    from app.ai.planner import _guess_query, resolve_mentions
+    assert _guess_query("give me the list of all the pdf files inside @Desktop") == "pdf"
+    # ext-word queries become ext + empty query, not a literal name search
+    steps = [PlanStep(tool="search_files", args={})]
+    resolve_mentions(steps, [{"ref": "@Desktop", "kind": "folder",
+                              "path": r"C:\U\Desktop", "device_name": "PC"}],
+                     "give me the list of all the pdf files inside @Desktop")
+    s = steps[0]
+    assert s.args["ext"] == "pdf" and s.args["query"] == ""
+    assert s.args["path"] == r"C:\U\Desktop"
+    validate_steps(steps)
+
+
 def test_send_between_schema_and_healing():
     """send_between fills path/dest_path/dest_device from mentions."""
     from app.ai.planner import TOOL_ARG_SCHEMAS, resolve_mentions, validate_steps

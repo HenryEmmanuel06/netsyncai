@@ -253,9 +253,20 @@ def _guess_query(prompt: str) -> str | None:
             r"(?:named|called|like|matching)?\s*[\"']?(.+?)[\"']?\s*[.?!]?\s*$",
             prompt, re.I)
     if not m:
+        # "all the pdf files", "list of jpg files" — the term precedes
+        # "files"; the caller decides whether it's an ext or a name term
+        m = re.search(
+            r"(?:all(?:\s+the)?|every|each|list(?:\s+of)?|show(?:\s+me)?)"
+            r"\s+(\w[\w.-]*?)\s+files?", prompt, re.I)
+    if not m:
         return None
     q = re.sub(r"\s*(files?|folders?|documents?)\s*$", "", m.group(1).strip())
     return q or None
+
+
+_EXT_WORD = re.compile(
+    r"^(?:pdf|docx?|xlsx?|pptx?|txt|md|csv|json|xml|html?|png|jpe?g|gif|"
+    r"webp|svg|mp4|mkv|mov|avi|mp3|wav|zip|rar|7z)$", re.I)
 
 
 def resolve_mentions(
@@ -274,8 +285,13 @@ def resolve_mentions(
         used: dict | None = None
         if s.tool == "search_files":
             if "query" not in s.args:
-                if q := _guess_query(prompt):
-                    s.args["query"] = q
+                q = _guess_query(prompt)
+                # "all the pdf files" — an extension word becomes ext, so
+                # the listing matches by type instead of the literal name
+                if q and _EXT_WORD.fullmatch(q):
+                    s.args.setdefault("ext", q.lower())
+                    q = ""
+                s.args["query"] = q or ""
             # a @folder mention also scopes the search to that folder
             if d and "path" not in s.args:
                 s.args["path"] = d["path"]
