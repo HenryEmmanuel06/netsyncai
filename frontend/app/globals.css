@@ -361,6 +361,52 @@ kbd, .kbd {
 
 ::placeholder { color: var(--color-text-faint); }
 
+/* assistant composer — contenteditable with inline mention chips */
+.ai-composer {
+  min-height: 1.5rem;
+  max-height: 7.5rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.ai-composer:empty::before {
+  content: attr(data-placeholder);
+  color: var(--color-text-faint);
+}
+.ai-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 2px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  vertical-align: baseline;
+  cursor: default;
+  user-select: none;
+}
+.ai-chip-label {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-chip-device { background: rgba(52, 211, 153, 0.12); color: var(--color-online); }
+.ai-chip-folder { background: rgba(139, 92, 246, 0.15); color: var(--color-accent); }
+.ai-chip-file { background: var(--color-surface-3); color: var(--color-text); }
+.ai-chip-x {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.55;
+  color: inherit;
+  cursor: pointer;
+}
+.ai-chip-x:hover { opacity: 1; color: var(--color-danger); }
+
 /* hairline scrollbars — Chrome/Safari/Edge. Firefox can't go below its
    'thin' keyword, so it gets that as the closest match. */
 * { scrollbar-width: thin; scrollbar-color: var(--color-border-strong) transparent; }

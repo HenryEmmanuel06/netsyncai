@@ -18,7 +18,6 @@ interface Message {
 
 interface MentionItem {
   ref: string;                 // "@uche" as inserted into the prompt
-  at?: number;                 // prompt position of the @ that created it
   kind: "device" | "folder" | "file";
   label: string;
   hint: string;
@@ -48,13 +47,6 @@ function roleOf(bits?: number): string {
   return "viewer";
 }
 
-/** Word being typed right before the caret — if it starts with @ the
- * user is mid-mention and gets suggestions. */
-function activeMention(value: string, caret: number) {
-  const m = value.slice(0, caret).match(/@([^\s@]*)$/);
-  return m ? { frag: m[1], start: caret - m[0].length } : null;
-}
-
 interface MentionPayload {
   ref: string;
   kind: string;
@@ -78,11 +70,11 @@ export default function AssistantPage() {
   const [prompt, setPrompt] = useState("");
   const [history, setHistory] = useState<Message[]>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
 
-  // @-mention state — picked items live as chips inside the input box;
-  // the typed text itself never carries the refs
-  const [mention, setMention] = useState<{ frag: string; start: number } | null>(null);
+  // @-mention state — picked items are inline chip tokens inside a
+  // contenteditable composer; DOM order IS the mention order
+  const [mention, setMention] = useState<{ frag: string } | null>(null);
   const [sel, setSel] = useState(0);
   const [mentions, setMentions] = useState<MentionItem[]>([]);
   const [baseItems, setBaseItems] = useState<MentionItem[] | null>(null);
@@ -90,6 +82,8 @@ export default function AssistantPage() {
   const [fileBusy, setFileBusy] = useState(false);
   const devRole = useRef<Record<string, string>>({});
   const itemsLoadedAt = useRef(0);
+  const chipMap = useRef(new Map<string, MentionItem>());
+  const midSeq = useRef(0);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -212,66 +206,193 @@ export default function AssistantPage() {
   const items = [...devices, ...folders, ...fileItems];
   const open = mention !== null && (items.length > 0 || fileBusy);
 
-  function toggleCheck(item: MentionItem) {
-    const has = mentions.some((m) => m.ref === item.ref && m.path === item.path);
-    setMentions(has
-      ? mentions.filter((m) => !(m.ref === item.ref && m.path === item.path))
-      : [...mentions, { ...item, at: mention?.start }]);
-  }
+  // ── contenteditable composer: text nodes + inline chip tokens ────────
 
-  /** A pick becomes a chip in the input — the "@frag" text is removed
-   * and the chip carries the mention instead of inline text. */
-  function pick(item: MentionItem) {
-    const el = inputRef.current;
-    const caret = el?.selectionStart ?? prompt.length;
-    const next = prompt.slice(0, mention!.start) + prompt.slice(caret);
-    setPrompt(next);
-    setMentions((ms) => [...ms.filter((m) => !(m.ref === item.ref && m.path === item.path)),
-                        { ...item, at: mention!.start }]);
-    setMention(null);
-    setFileItems([]);
-    requestAnimationFrame(() => {
-      const pos = mention!.start;
-      el?.focus();
-      el?.setSelectionRange(pos, pos);
+  /** DOM → model: a chip serializes as " @ref " in prompt order. */
+  function readComposer(): { text: string; chips: MentionItem[] } {
+    const root = editorRef.current;
+    if (!root) return { text: "", chips: [] };
+    const parts: string[] = [];
+    const chips: MentionItem[] = [];
+    root.childNodes.forEach((n) => {
+      if (n.nodeType === Node.TEXT_NODE) parts.push(n.textContent ?? "");
+      else {
+        const el = n as HTMLElement;
+        const it = el.dataset?.mid ? chipMap.current.get(el.dataset.mid) : undefined;
+        if (it) {
+          chips.push(it);
+          parts.push(` ${it.ref} `);
+        } else parts.push(el.innerText ?? "");
+      }
     });
+    return { text: parts.join(""), chips };
   }
 
-  function removeChip(item: MentionItem) {
-    setMentions((ms) => ms.filter((m) => !(m.ref === item.ref && m.path === item.path)));
-    inputRef.current?.focus();
+  function rebuildFromDom() {
+    const { text, chips } = readComposer();
+    setPrompt(text);
+    setMentions(chips);
+  }
+
+  /** The "@frag" word right before the caret, if the caret sits in a
+   * text node — chips are contenteditable=false so the caret lands in
+   * text or between nodes (offset indexes childNodes then). */
+  function caretMention(): { frag: string } | null {
+    const sel = window.getSelection();
+    const root = editorRef.current;
+    if (!sel?.anchorNode || !root) return null;
+    let node: Node | null = sel.anchorNode;
+    let off = sel.anchorOffset;
+    if (node.nodeType !== Node.TEXT_NODE) {
+      node = root.childNodes[Math.max(0, off - 1)] ?? null;
+      if (!node || node.nodeType !== Node.TEXT_NODE) return null;
+      off = (node.textContent ?? "").length;
+    }
+    const before = (node.textContent ?? "").slice(0, off);
+    const m = before.match(/@([^\s@]*)$/);
+    return m ? { frag: m[1] } : null;
+  }
+
+  /** The current frag's range inside its text node (verified), or null. */
+  function fragRange(): { node: Text; start: number; end: number } | null {
+    const sel = window.getSelection();
+    const root = editorRef.current;
+    if (!mention || !sel?.anchorNode || !root?.contains(sel.anchorNode)) return null;
+    if (sel.anchorNode.nodeType !== Node.TEXT_NODE) return null;
+    const node = sel.anchorNode as Text;
+    const end = sel.anchorOffset;
+    const start = end - mention.frag.length - 1;
+    if (start < 0 || node.data.slice(start, end) !== `@${mention.frag}`) return null;
+    return { node, start, end };
+  }
+
+  function chipEl(it: MentionItem): HTMLElement {
+    const mid = `m${midSeq.current++}`;
+    chipMap.current.set(mid, it);
+    const chip = document.createElement("span");
+    chip.className = `ai-chip ai-chip-${it.kind}`;
+    chip.contentEditable = "false";
+    chip.dataset.mid = mid;
+    const lbl = document.createElement("span");
+    lbl.className = "ai-chip-label";
+    lbl.textContent = it.label;
+    const x = document.createElement("button");
+    x.type = "button";
+    x.className = "ai-chip-x";
+    x.textContent = "×";
+    x.dataset.mid = mid;
+    chip.append(lbl, x);
+    return chip;
+  }
+
+  /** Insert a chip token where the "@frag" is (or at the end if the
+   * caret wandered) — text can then continue right after it.
+   * keepOpen leaves the picker up so more files can be checked. */
+  function insertChip(it: MentionItem, keepOpen = false) {
+    const root = editorRef.current;
+    if (!root) return;
+    const chip = chipEl(it);
+    const fr = fragRange();
+    if (fr) {
+      const before = document.createTextNode(fr.node.data.slice(0, fr.start));
+      const after = document.createTextNode(` ${fr.node.data.slice(fr.end)}`);
+      fr.node.replaceWith(before, chip, after);
+      const sel = window.getSelection();
+      const r = document.createRange();
+      r.setStart(after, 1);
+      r.collapse(true);
+      sel?.removeAllRanges();
+      sel?.addRange(r);
+    } else {
+      root.appendChild(chip);
+      root.appendChild(document.createTextNode(" "));
+    }
+    setMention(keepOpen ? { frag: "" } : null);
+    setFileItems([]);
+    rebuildFromDom();
+    root.focus();
+  }
+
+  function removeChipEl(el: HTMLElement | null) {
+    el?.remove();
+    rebuildFromDom();
+  }
+
+  function toggleCheck(item: MentionItem) {
+    const cur = mentions.find((m) => m.ref === item.ref && m.path === item.path);
+    if (cur) {
+      const el = editorRef.current?.querySelector(
+        `[data-mid="${[...chipMap.current].find(([, v]) => v === cur)?.[0] ?? ""}"]`);
+      removeChipEl(el as HTMLElement | null);
+    } else insertChip(item, true);   // panel stays up for the next check
+  }
+
+  /** A pick or checkbox inserts an inline chip where the @ was. */
+  function pick(item: MentionItem) {
+    insertChip(item);
   }
 
   /** Close the picker and erase the "@frag" text — it was a filter, not
    * content; nothing about it belongs in the sentence. */
   function dropMention() {
-    if (mention) {
-      const caret = inputRef.current?.selectionStart ?? prompt.length;
-      setPrompt((p) => p.slice(0, mention.start) + p.slice(caret));
+    const fr = fragRange();
+    if (fr) {
+      fr.node.data = fr.node.data.slice(0, fr.start) + fr.node.data.slice(fr.end);
+      rebuildFromDom();
     }
     setMention(null);
     setFileItems([]);
   }
 
-  function onChange(e: React.ChangeEvent<HTMLInputElement>) {
-    setPrompt(e.target.value);
-    const m = activeMention(e.target.value, e.target.selectionStart ?? 0);
+  function setComposerText(t: string) {
+    const root = editorRef.current;
+    if (root) root.textContent = t;
+    chipMap.current.clear();
+    rebuildFromDom();
+    root?.focus();
+  }
+
+  function onEditorInput() {
+    rebuildFromDom();
+    const m = caretMention();
     setMention(m);
     setSel(0);
     if (m) void ensureItems();
   }
 
-  function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    // empty input + Backspace pops the last chip — email-style tokens
-    if (e.key === "Backspace" && !prompt && mentions.length) {
-      setMentions((ms) => ms.slice(0, -1));
+  function onEditorClick(e: React.MouseEvent) {
+    // × inside a chip removes the token
+    const btn = (e.target as HTMLElement).closest("button.ai-chip-x");
+    if (btn) {
+      e.preventDefault();
+      removeChipEl(btn.closest(".ai-chip") as HTMLElement | null);
+    }
+  }
+
+  function onEditorPaste(e: React.ClipboardEvent) {
+    e.preventDefault();
+    const t = e.clipboardData.getData("text/plain");
+    const sel = window.getSelection();
+    if (!sel?.rangeCount) return;
+    const r = sel.getRangeAt(0);
+    r.deleteContents();
+    r.insertNode(document.createTextNode(t));
+    r.collapse(false);
+    rebuildFromDom();
+  }
+
+  function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.key === "Enter") {
+      e.preventDefault();                       // single-line composer
+      if (open && items[sel]) pick(items[sel]);
+      else void submit();
       return;
     }
     if (!open) return;
     if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(s + 1, items.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
     else if (e.key === "Escape") { e.preventDefault(); dropMention(); }
-    else if (e.key === "Enter" || e.key === "Tab") {
+    else if (e.key === "Tab") {
       if (items[sel]) { e.preventDefault(); pick(items[sel]); }
     }
   }
@@ -286,39 +407,22 @@ export default function AssistantPage() {
   function liveMentions(_p: string): MentionPayload[] {
     // chips are the source of truth — all of them go with the request
     return mentions
-      .map(({ label: _l, hint: _h, status: _s, isDir: _d, at: _a, ...m }) => m);
+      .map(({ label: _l, hint: _h, status: _s, isDir: _d, ...m }) => m);
   }
 
-  async function submit(e: React.FormEvent, confirm = false) {
-    e.preventDefault();
-    // (Enter-with-open-panel picks instead — onKeyDown preventDefaults it,
-    // so reaching here always means "send")
-    // an open "@frag" at send time is a filter, not content — drop it and
-    // shift later chip anchors left by its length
-    let p = prompt;
-    let dropAt = -1, dropLen = 0;
-    if (mention) {
-      const caret = inputRef.current?.selectionStart ?? prompt.length;
-      dropAt = mention.start;
-      dropLen = caret - mention.start;
-      p = prompt.slice(0, dropAt) + prompt.slice(caret);
-    }
-    // splice each chip's ref back at the spot its @ was typed, so the
-    // assembled prompt keeps the user's word order — descending anchors
-    // keep earlier positions valid while we insert
-    for (const m of [...mentions].sort((a, b) => (b.at ?? 0) - (a.at ?? 0))) {
-      let at = m.at ?? p.length;
-      if (dropAt >= 0 && at > dropAt) at -= dropLen;
-      at = Math.max(0, Math.min(at, p.length));
-      const pre = p.slice(0, at), post = p.slice(at);
-      p = `${pre}${pre && !pre.endsWith(" ") ? " " : ""}${m.ref} ${post}`;
-    }
-    // strip stray "@" left over from mid-mention typing
+  async function submit(e?: React.FormEvent, confirm = false) {
+    e?.preventDefault();
+    // an open "@frag" at send time is a filter, not content — drop it,
+    // then serialize the composer (chips already interleave their refs)
+    dropMention();
+    // chips serialize into the text as " @ref " — DOM order preserved
+    let { text: p } = readComposer();
     p = p.replace(/@(?=[\s,.;:!?]|$)/g, " ").replace(/\s+/g, " ").trim();
     if (!p || !token) return;
     const ms = liveMentions(p);
-    setPrompt("");
+    setComposerText("");
     setMentions([]);
+    chipMap.current.clear();
     setMention(null);
     setFileItems([]);
     setHistory((h) => [...h, { prompt: p, ms, pending: true }]);
@@ -400,7 +504,7 @@ export default function AssistantPage() {
             </p>
             <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {SUGGESTIONS.map((s) => (
-                <button key={s.label} onClick={() => setPrompt(s.prompt)}
+                <button key={s.label} onClick={() => setComposerText(s.prompt)}
                   className="card card-hover flex items-center gap-3 p-3.5 text-left text-sm">
                   <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[rgba(139,92,246,0.15)] text-[var(--color-accent)]">
                     {s.icon}
@@ -539,39 +643,24 @@ export default function AssistantPage() {
               )}
             </div>
           )}
-          {/* mentions are chips inside the composer — type text between
-              them, @ opens the picker again, Backspace pops the last chip */}
-          <div className="input flex flex-wrap items-center gap-1.5 !py-2">
-            {mentions.map((c) => (
-              <span key={`${c.ref}-${c.path ?? c.device_id ?? ""}`}
-                title={c.path || c.device_name || c.ref}
-                className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium ${
-                  c.kind === "device"
-                    ? "bg-[rgba(52,211,153,0.12)] text-[var(--color-online)]"
-                    : c.kind === "folder"
-                    ? "bg-[rgba(139,92,246,0.15)] text-[var(--color-accent)]"
-                    : "bg-[var(--color-surface-3)] text-[var(--color-text)]"}`}>
-                {c.kind === "device" ? <Monitor size={11} />
-                  : c.kind === "folder" ? <Folder size={11} />
-                  : <FileIcon name={c.label} size={11} />}
-                <span className="max-w-[140px] truncate">{c.label}</span>
-                <button type="button" title="Remove"
-                  onMouseDown={(e) => { e.preventDefault(); removeChip(c); }}
-                  className="opacity-60 hover:opacity-100">
-                  <X size={10} />
-                </button>
-              </span>
-            ))}
-            <input
-              ref={inputRef}
-              value={prompt}
-              onChange={onChange}
+          {/* chips are inline tokens inside the composer — type text
+              between them, @ opens the picker, Backspace eats a chip */}
+          <div className="input flex items-center gap-2 !py-2">
+            <div
+              ref={editorRef}
+              contentEditable
+              suppressContentEditableWarning
+              role="textbox"
+              aria-label="Prompt"
+              data-placeholder="e.g. 'add @report.pdf to @uche's @Videos folder'"
+              onInput={onEditorInput}
               onKeyDown={onKeyDown}
+              onClick={onEditorClick}
+              onPaste={onEditorPaste}
               onBlur={() => setTimeout(dropMention, 150)}
-              placeholder={mentions.length ? "" : "e.g. 'add @report.pdf to @uche's @Videos folder'"}
-              className="min-w-[90px] flex-1 bg-transparent text-sm outline-none" />
-            <button type="submit" className="btn btn-primary ml-auto !px-3 !py-2" aria-label="Send"
-              disabled={!prompt.trim() && !mentions.length}>
+              className="ai-composer flex-1 text-sm outline-none" />
+            <button type="submit" className="btn btn-primary ml-auto shrink-0 !px-3 !py-2" aria-label="Send"
+              disabled={!prompt.trim()}>
               <SendHorizontal size={16} />
             </button>
           </div>
