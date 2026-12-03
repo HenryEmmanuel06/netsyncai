@@ -9,6 +9,7 @@ from app.ai.planner import (
     needs_confirmation,
     validate_steps,
 )
+from app.orchestration.dispatcher import DeviceOffline
 from tests.conftest import OTHER_USER
 
 # ── validation ───────────────────────────────────────────────────────────────
@@ -286,6 +287,47 @@ def test_convert_document_in_schema():
     steps = [PlanStep(tool="convert_document",
                       args={"path": r"C:\a.jpeg", "to": "png"})]
     validate_steps(steps)
+
+
+def test_match_device_prefix_and_ambiguity():
+    from app.api.ai import _match_device
+    names = {"henry (2)": "a", "work pc": "b"}
+    assert _match_device(names, "henry") == ("a", 1)      # prefix
+    assert _match_device(names, "henry (2)") == ("a", 1)  # exact
+    assert _match_device(names, "work") == ("b", 1)
+    assert _match_device(names, "office") == (None, 0)
+    names2 = {**names, "henry (3)": "c"}
+    assert _match_device(names2, "henry") == (None, 2)    # ambiguous
+
+
+@pytest.mark.asyncio
+async def test_device_status_expands_to_all_devices(
+    client, auth_headers, monkeypatch
+):
+    """'status of my devices' with no device named → one step per PC."""
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
+        return Plan(steps=[PlanStep(tool="get_device_status", args={})])
+
+    r1 = await client.post("/api/v1/devices", json={"name": "PC1"},
+                           headers=auth_headers)
+    r2 = await client.post("/api/v1/devices", json={"name": "PC2"},
+                           headers=auth_headers)
+    pc2 = r2.json()["id"]
+
+    async def half(device_id, tool, args, timeout=30):
+        if device_id == pc2:
+            raise DeviceOffline()
+        return {"sessions": [], "drives": []}
+
+    monkeypatch.setattr("app.api.ai.generate_plan", fake_plan)
+    monkeypatch.setattr("app.api.ai.dispatch", half)
+    r = await client.post("/api/v1/ai/task",
+                          json={"prompt": "status of my devices"},
+                          headers=auth_headers)
+    steps = r.json()["steps"]
+    assert [s["device"] for s in steps] == ["PC1", "PC2"]
+    assert steps[0]["ok"] is True
+    assert steps[1]["ok"] is False and "offline" in steps[1]["error"].lower()
 
 
 def test_resolve_refs_chains_convert_to_download():

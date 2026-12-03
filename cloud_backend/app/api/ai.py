@@ -71,6 +71,18 @@ SYNC_CONTROL = {"start_sync", "pause_sync", "resume_sync", "stop_sync"}
 _REF_RE = re.compile(r"\$(\d+|prev)\.(\w+)$")
 
 
+def _match_device(by_name: dict[str, str], name: str) -> tuple[str | None, int]:
+    """(device_id, candidate_count) — exact first, then a unique
+    prefix/substring match: 'henry' resolves 'henry (2)' but not
+    ambiguously between 'henry (2)' and 'henry (3)'."""
+    low = re.sub(r"(^|\s)(the|my)\s+", " ", name.lower()).strip()
+    low = re.sub(r"[’']s$", "", low).rstrip(".,!?")
+    if low in by_name:
+        return by_name[low], 1
+    hits = [did for n, did in by_name.items() if low and (low in n or n.startswith(low))]
+    return (hits[0], 1) if len(hits) == 1 else (None, len(hits))
+
+
 def _resolve_refs(args: dict, done: list[PlanStepOut]) -> dict:
     """"$prev.out_path" / "$0.sha256" pull a field out of an earlier step's
     result — lets a plan chain e.g. convert_document → download_file."""
@@ -276,57 +288,83 @@ async def run_task(
         )
 
     out: list[PlanStepOut] = []
+    stop = False
     for step in plan.steps:
-        device_id = (
-            by_name.get(step.device.lower()) if step.device
-            else (devices[0].id if devices else None)
-        )
-        entry = PlanStepOut(device=step.device, tool=step.tool,
-                            args=step.args, description=step.description)
-        try:
-            # "$prev.out_path"-style refs resolve against earlier results —
-            # before the permission check so it sees the real path
-            step.args = _resolve_refs(step.args, out)
-            entry.args = step.args
-        except PlanError as exc:
-            entry.ok, entry.error = False, str(exc)
+        # expand the step into concrete device targets — an unnamed
+        # get_device_status ("status of my devices") runs on every owned PC
+        if step.device:
+            did, n = _match_device(by_name, step.device)
+            targets = [(did, step.device, n)]
+        elif step.tool == "get_device_status" and devices:
+            targets = [(d.id, d.name, 1) for d in devices]
+        else:
+            targets = [
+                (devices[0].id, devices[0].name, 1) if devices
+                else (None, None, 0)]
+        for device_id, dev_name, n in targets:
+            entry = PlanStepOut(device=dev_name or step.device, tool=step.tool,
+                                args=step.args, description=step.description)
+            try:
+                # "$prev.out_path"-style refs resolve against earlier results —
+                # before the permission check so it sees the real path
+                step.args = _resolve_refs(step.args, out)
+                entry.args = step.args
+            except PlanError as exc:
+                entry.ok, entry.error = False, str(exc)
+                out.append(entry)
+                stop = True
+                break
+            if device_id is None:
+                entry.ok, entry.error = False, (
+                    f"'{step.device}' matches {n} devices — @mention the "
+                    "exact one" if n else "no matching device")
+                out.append(entry)
+                stop = True
+                break
+            denial, roots = await _check_step_permissions(
+                store, auth.user_id, step, device_id, colleague_ids)
+            if denial:
+                entry.ok, entry.error = False, denial
+                out.append(entry)
+                stop = True
+                break
+            try:
+                if step.tool == "download_file":
+                    # like the REST download: a transfer_id + queue ride
+                    # along, but the bytes land in a one-shot chat link
+                    # instead of an HTTP stream
+                    tid = str(uuid.uuid4())
+                    queue = transfers.register(tid)
+                    task = asyncio.create_task(dispatch(
+                        device_id, "download_file",
+                        {**step.args, "transfer_id": tid},
+                        timeout=TRANSFER_TIMEOUT))
+                    entry.result = await _collect_chat_download(
+                        queue, task, tid, auth.user_id)
+                else:
+                    entry.result = await dispatch(
+                        device_id, step.tool, step.args, timeout=60)
+                    entry.result = _scope_to_grants(
+                        entry.result, step.tool, roots)
+                entry.ok = True
+            except DeviceOffline:
+                entry.ok, entry.error = False, "device is offline"
+                out.append(entry)
+                stop = True
+                break  # stop the chain on first failure
+            except CommandTimeout:
+                entry.ok, entry.error = False, "device took too long to respond"
+                out.append(entry)
+                stop = True
+                break
+            except CommandFailed as exc:
+                entry.ok, entry.error = False, exc.error
+                out.append(entry)
+                stop = True
+                break
             out.append(entry)
+        if stop:
             break
-        if device_id is None:
-            entry.ok, entry.error = False, "no matching device"
-            out.append(entry)
-            break
-        denial, roots = await _check_step_permissions(
-            store, auth.user_id, step, device_id, colleague_ids)
-        if denial:
-            entry.ok, entry.error = False, denial
-            out.append(entry)
-            break
-        try:
-            if step.tool == "download_file":
-                # like the REST download: a transfer_id + queue ride along,
-                # but the bytes land in a one-shot chat link instead of an
-                # HTTP stream
-                tid = str(uuid.uuid4())
-                queue = transfers.register(tid)
-                task = asyncio.create_task(dispatch(
-                    device_id, "download_file",
-                    {**step.args, "transfer_id": tid},
-                    timeout=TRANSFER_TIMEOUT))
-                entry.result = await _collect_chat_download(
-                    queue, task, tid, auth.user_id)
-            else:
-                entry.result = await dispatch(
-                    device_id, step.tool, step.args, timeout=60)
-                entry.result = _scope_to_grants(
-                    entry.result, step.tool, roots)
-            entry.ok = True
-        except (DeviceOffline, CommandTimeout, CommandFailed) as exc:
-            entry.ok = False
-            entry.error = getattr(exc, "error", str(exc))
-            out.append(entry)
-            break  # stop the chain on first failure
-        out.append(entry)
 
     await log_activity(store, auth.user_id, "ai.task", target=req.prompt[:200],
                        metadata={"steps": len(out),
