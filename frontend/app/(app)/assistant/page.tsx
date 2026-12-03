@@ -85,13 +85,17 @@ export default function AssistantPage() {
   const [fileItems, setFileItems] = useState<MentionItem[]>([]);
   const [fileBusy, setFileBusy] = useState(false);
   const devRole = useRef<Record<string, string>>({});
+  const itemsLoadedAt = useRef(0);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [history]);
 
   async function ensureItems() {
-    if (baseItems || !token) return;
+    if (!token) return;
+    // refresh every 30s — a share granted to you after the page loaded
+    // must show up the next time you type @
+    if (baseItems && Date.now() - itemsLoadedAt.current < 30_000) return;
     try {
       const [allDevices, shares] = await Promise.all([
         apiFetch<Device[]>("/api/v1/devices", token),
@@ -146,6 +150,7 @@ export default function AssistantPage() {
         });
       }
       setBaseItems(items);
+      itemsLoadedAt.current = Date.now();
     } catch {
       setBaseItems([]);
     }

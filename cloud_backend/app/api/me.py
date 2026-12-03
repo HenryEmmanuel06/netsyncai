@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import current_auth, get_device_store
 from app.errors import http_404
+from app.networking.connections import manager
 from app.orchestration.dispatcher import (
     CommandFailed,
     CommandTimeout,
@@ -156,9 +157,12 @@ async def search_all(
     visible = await _visible_devices(auth, store)
 
     async def one(device_id: str, meta: dict) -> dict:
-        if meta["status"] != "online":
+        # live socket, not the stored status — a device whose row went
+        # stale/offline while its agent is connected would otherwise be
+        # skipped entirely (a colleague's @-search showed nothing)
+        if not manager.is_connected(device_id):
             return {"device_id": device_id, "device_name": meta["name"],
-                    "status": meta["status"], "results": []}
+                    "status": "offline", "results": []}
         try:
             res = await dispatch(device_id, "search_files",
                                  {"query": q, "ext": ext}, timeout=20)
