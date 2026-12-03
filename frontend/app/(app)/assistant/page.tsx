@@ -728,6 +728,12 @@ export default function AssistantPage() {
                       <span className="font-mono">{s.tool}</span>
                       {s.device && <span className="text-[var(--color-text-dim)]"> on {s.device}</span>}
                       {s.error && <div className="text-[var(--color-danger)]">{s.error}</div>}
+                      {s.ok && res && (res.results || res.entries)
+                        && listing.length === 0 && (
+                        <div className="mt-1 text-[11px] text-[var(--color-text-dim)]">
+                          no files found — nothing matched in the shared folder
+                        </div>
+                      )}
                       {s.ok && outcome && (
                         <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--color-text-dim)]">
                           <Check size={10} className="text-[var(--color-online)]" />
