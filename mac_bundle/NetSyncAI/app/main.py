@@ -119,6 +119,16 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("no coordinator URL — pass --coordinator", file=sys.stderr)
         return 2
     log.info("starting agent: device=%s coordinator=%s", device_id, coordinator)
+    # clear dead .netsync-partial staging dirs left by crashed transfers
+    from file_operations.ops import sweep_partials
+    try:
+        swept = sweep_partials(
+            [f["path"] for f in conn.execute(
+                "SELECT path FROM indexed_folders").fetchall()])
+        if swept:
+            log.info("removed %s stale staging entries", swept)
+    except Exception as exc:
+        log.debug("staging sweep failed: %s", exc)
     from desktop.machine_id import machine_id
     try:
         asyncio.run(
