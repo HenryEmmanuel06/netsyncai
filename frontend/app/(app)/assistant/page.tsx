@@ -738,27 +738,40 @@ export default function AssistantPage() {
 
   return (
     <div className="mx-auto flex w-full min-h-0 max-w-3xl flex-1 flex-col">
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold">AI Assistant</h1>
-          <p className="text-xs text-[var(--color-text-dim)]">
-            Use natural language to manage your files, devices, and synchronization.
-            Type <span className="font-semibold text-[var(--color-accent)]">@</span> to
-            mention a computer, shared folder, or file.
-          </p>
+      <div className="mb-4">
+        <h1 className="text-xl font-semibold">AI Assistant</h1>
+        <p className="text-xs text-[var(--color-text-dim)]">
+          Use natural language to manage your files, devices, and synchronization.
+          Type <span className="font-semibold text-[var(--color-accent)]">@</span> to
+          mention a computer, shared folder, or file.
+        </p>
+      </div>
+
+      {/* floating round action buttons — pinned top-right below the nav */}
+      <div className="fixed right-5 top-[4.75rem] z-30 flex items-center gap-2">
+        <div className="group relative">
+          <button type="button" onClick={newChat} aria-label="New chat"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-text-dim)] shadow-lg transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
+            <Plus size={16} />
+          </button>
+          <span className="pointer-events-none absolute right-0 top-full mt-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-surface-3)] px-2 py-1 text-[10px] text-[var(--color-text)] opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+            New chat
+          </span>
         </div>
-        <div className="relative flex shrink-0 gap-1.5 pt-0.5">
-          <button type="button" onClick={newChat} title="Start a new conversation"
-            className="btn btn-ghost !px-2.5 !py-1.5 !text-xs">
-            <Plus size={13} /> New chat
-          </button>
+        <div className="group relative">
           <button type="button" onClick={() => setHistOpen((o) => !o)}
-            title="Past conversations"
-            className={`btn btn-ghost !px-2.5 !py-1.5 !text-xs ${histOpen ? "!bg-[var(--color-surface-3)]" : ""}`}>
-            <History size={13} /> History
+            aria-label="Chat history"
+            className={`flex h-9 w-9 items-center justify-center rounded-full border shadow-lg transition-colors ${
+              histOpen
+                ? "border-[var(--color-accent)] bg-[rgba(139,92,246,0.15)] text-[var(--color-accent)]"
+                : "border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-text-dim)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"}`}>
+            <History size={15} />
           </button>
+          <span className="pointer-events-none absolute right-0 top-full mt-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-surface-3)] px-2 py-1 text-[10px] text-[var(--color-text)] opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+            Chat history
+          </span>
           {histOpen && (
-            <div className="card absolute right-0 top-full z-30 mt-1.5 max-h-72 w-72 overflow-y-auto p-1.5">
+            <div className="card absolute right-0 top-full z-30 mt-2 max-h-72 w-72 overflow-y-auto p-1.5">
               {convs.every((c) => c.id === curId) && (
                 <div className="px-3 py-5 text-center text-[11px] text-[var(--color-text-dim)]">
                   No past conversations yet
