@@ -210,6 +210,10 @@ export default function AssistantPage() {
   const midSeq = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const [running, setRunning] = useState(false);
+  // one-shot download URLs are consumed by the first fetch — keep the
+  // blob so the Save button can re-trigger the save without refetching
+  const dlCache = useRef(new Map<string, Blob>());
+  const [dlErr, setDlErr] = useState<Record<string, string>>({});
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -596,19 +600,30 @@ export default function AssistantPage() {
   }
 
   /** A finished download step carries a one-shot URL — blob-fetch with the
-   * auth header (an <a> can't send it) and hand it to the browser. */
+   * auth header (an <a> can't send it) and hand it to the browser. The
+   * blob is cached by URL: auto-download consumes the URL, the Save card
+   * re-saves from the cache. */
   async function saveChatFile(res: { download_url: string; name?: string; size?: number }) {
-    const r = await fetch(`${API_URL}${res.download_url}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!r.ok) return;
-    const blob = await r.blob();
+    let blob = dlCache.current.get(res.download_url);
+    if (!blob) {
+      const r = await fetch(`${API_URL}${res.download_url}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!r.ok) {
+        setDlErr((e) => ({ ...e, [res.download_url]: "download expired — ask again" }));
+        return;
+      }
+      blob = await r.blob();
+      dlCache.current.set(res.download_url, blob);
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = res.name || "download";
+    document.body.appendChild(a);   // Firefox needs the anchor in the DOM
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
 
   async function confirmStep(msg: Message) {
@@ -802,6 +817,11 @@ export default function AssistantPage() {
                           </span>
                           <span className="shrink-0 rounded-md bg-[var(--color-primary)] px-2.5 py-1 text-[11px] font-semibold text-white">Save</span>
                         </button>
+                      )}
+                      {res?.download_url && dlErr[res.download_url] && (
+                        <div className="mt-1 text-[10.5px] text-[var(--color-danger)]">
+                          {dlErr[res.download_url]}
+                        </div>
                       )}
                     </div>
                   </div>
