@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ArrowLeftRight, Check, ChevronDown, ChevronRight, Clock, Eye, Layers,
+  ArrowLeftRight, Check, ChevronDown, Clock, Eye, Layers,
   Mail, Monitor, Pause, Play, Plus, RefreshCw, Square, Users, Zap,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -103,23 +103,31 @@ function SessionCard({ s, token, deviceName, ownIds, onAction, onStop }: {
         </div>
       </div>
 
-      {/* the two endpoints joined by a connector */}
+      {/* the two endpoints joined by a connector — folder name on top,
+          its device underneath so the two sides read as what they are */}
       <div className="mx-4 mt-3 flex items-center gap-2">
         {[a, b].map((p, i) => {
-          const SideIcon = p && ownIds.has(p.device_id) ? Monitor : Users;
+          const mine = !!p && ownIds.has(p.device_id);
+          const online = live ? sideOnline(p?.device_id) : undefined;
+          const devLabel = p ? deviceName(p.device_id, p.device_name || sideName(p.device_id)) : "—";
+          const folder = p ? basename(p.root) || p.root : "—";
           return (
-            <div key={p?.device_id ?? i} className={`well flex min-w-0 flex-1 items-center gap-2 px-3 py-2.5 ${i === 1 ? "order-3" : ""}`}>
-              <SideIcon size={13} className="shrink-0 text-[var(--color-text-faint)]" />
+            <div key={p?.device_id ?? i} className={`well flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 ${i === 1 ? "order-3" : ""}`}>
+              <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-surface-3)]">
+                {mine
+                  ? <Monitor size={14} className="text-[var(--color-text-dim)]" />
+                  : <Users size={14} className="text-[var(--color-accent)]" />}
+                {live && (
+                  <span className={`absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--color-surface-2)] ${
+                    online ? "bg-[var(--color-online)]" : "bg-[var(--color-offline)]"}`} />
+                )}
+              </span>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 text-[11px] text-[var(--color-text-faint)]">
-                  <span className="truncate">{p ? deviceName(p.device_id, p.device_name || sideName(p.device_id)) : "—"}</span>
-                  {live && (
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${sideOnline(p?.device_id) ? "bg-[var(--color-online)]" : "bg-[var(--color-offline)]"}`} />
-                  )}
+                <div className="truncate text-[13px] font-medium" title={p?.root}>{folder}</div>
+                <div className="truncate text-[10.5px] text-[var(--color-text-faint)]" title={devLabel}>
+                  on {devLabel}{mine ? "" : " · colleague"}
                 </div>
-                <div className="mt-0.5 truncate text-[13px] font-medium">{p ? basename(p.root) || p.root : "—"}</div>
               </div>
-              <ChevronRight size={12} className="shrink-0 text-[var(--color-text-faint)]" />
             </div>
           );
         })}
