@@ -41,6 +41,7 @@ TOOL_ARG_SCHEMAS: dict[str, dict[str, Any]] = {
     "copy_file": {"src": str, "dst": str},
     "delete_file": {"path": str},
     "create_folder": {"path": str},
+    "convert_document": {"path": str, "to": str},
     "start_sync": {"session_id": str, "root": str, "peer_device_id": str},
     "pause_sync": {"session_id": str},
     "resume_sync": {"session_id": str},
@@ -57,6 +58,7 @@ REQUIRED_ARGS: dict[str, set] = {
     "copy_file": {"src", "dst"},
     "delete_file": {"path"},
     "create_folder": {"path"},
+    "convert_document": {"path", "to"},
     "start_sync": {"session_id", "root", "peer_device_id"},
     "pause_sync": {"session_id"},
     "resume_sync": {"session_id"},
@@ -96,6 +98,9 @@ Available tools and required args:
 - copy_file {src, dst}
 - delete_file {path}
 - create_folder {path}
+- convert_document {path, to} — convert a file to another format
+  (pdf/docx/png/jpg/webp/txt…) right on the agent's PC; its result has
+  "out_path"
 - start_sync {session_id, root, peer_device_id}
 - pause_sync / resume_sync / stop_sync {session_id}
 - get_device_status {} — sync/session status on a device
@@ -116,6 +121,10 @@ Rules:
   first when the exact path is unknown. When a @mention carries a path,
   copy it verbatim into the arg — a step missing its required arg is
   invalid output.
+- A later step's arg may reuse an earlier step's result via
+  "$prev.<field>" (or "$<stepN>.<field>") — e.g. "convert X to png and
+  download it" is [convert_document {path:X,to:"png"}, download_file
+  {path:"$prev.out_path"}].
 - Output ONLY the JSON plan."""
 
 

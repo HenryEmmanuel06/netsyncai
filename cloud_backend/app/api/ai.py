@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 import uuid
 
@@ -61,9 +62,28 @@ STEP_PATH_PERMS: dict[str, dict[str, int]] = {
     "copy_file": {"src": PERM_DOWNLOAD, "dst": PERM_UPLOAD},
     "delete_file": {"path": PERM_DELETE},
     "create_folder": {"path": PERM_CREATE_FOLDER},
+    "convert_document": {"path": PERM_UPLOAD},   # writes the output next to the source
     "start_sync": {"root": PERM_START_SYNC},
 }
 SYNC_CONTROL = {"start_sync", "pause_sync", "resume_sync", "stop_sync"}
+
+
+_REF_RE = re.compile(r"\$(\d+|prev)\.(\w+)$")
+
+
+def _resolve_refs(args: dict, done: list[PlanStepOut]) -> dict:
+    """"$prev.out_path" / "$0.sha256" pull a field out of an earlier step's
+    result — lets a plan chain e.g. convert_document → download_file."""
+    out = {}
+    for k, v in args.items():
+        if isinstance(v, str) and (m := _REF_RE.match(v)):
+            idx = len(done) - 1 if m.group(1) == "prev" else int(m.group(1))
+            src = done[idx].result if 0 <= idx < len(done) else None
+            if not isinstance(src, dict) or src.get(m.group(2)) is None:
+                raise PlanError(f"step {len(done)}: couldn't resolve {v}")
+            v = src[m.group(2)]
+        out[k] = v
+    return out
 
 
 def _role_label(bits: int) -> str:
@@ -263,6 +283,15 @@ async def run_task(
         )
         entry = PlanStepOut(device=step.device, tool=step.tool,
                             args=step.args, description=step.description)
+        try:
+            # "$prev.out_path"-style refs resolve against earlier results —
+            # before the permission check so it sees the real path
+            step.args = _resolve_refs(step.args, out)
+            entry.args = step.args
+        except PlanError as exc:
+            entry.ok, entry.error = False, str(exc)
+            out.append(entry)
+            break
         if device_id is None:
             entry.ok, entry.error = False, "no matching device"
             out.append(entry)

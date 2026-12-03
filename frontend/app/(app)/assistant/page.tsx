@@ -260,6 +260,7 @@ export default function AssistantPage() {
       setHistory((h) =>
         h.map((m) => (m.prompt === p && m.pending ? { prompt: p, result } : m))
       );
+      autoDownload(result);
     } catch (err) {
       setHistory((h) =>
         h.map((m) =>
@@ -268,6 +269,15 @@ export default function AssistantPage() {
             : m
         )
       );
+    }
+  }
+
+  /** Kick off the browser save for every finished download step — the
+   * user asked to download, they shouldn't have to click twice. */
+  function autoDownload(result: TaskResult | undefined) {
+    for (const s of result?.steps ?? []) {
+      const res = s.result as { download_url?: string; name?: string } | null;
+      if (s.ok && res?.download_url) void saveChatFile(res as { download_url: string; name?: string });
     }
   }
 
@@ -293,6 +303,7 @@ export default function AssistantPage() {
     try {
       const result = await run(msg.prompt, true, ms);
       setHistory((h) => h.map((m) => (m === msg ? { ...msg, result, pending: false } : m)));
+      autoDownload(result);
     } catch (err) {
       setHistory((h) => h.map((m) => (m === msg ? { ...msg, pending: false,
         error: err instanceof Error ? err.message : "failed" } : m)));

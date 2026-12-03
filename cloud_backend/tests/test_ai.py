@@ -280,6 +280,30 @@ def test_resolve_mentions_search_scopes_to_folder():
     assert steps[0].device == "PC"
 
 
+def test_convert_document_in_schema():
+    from app.ai.planner import TOOL_ARG_SCHEMAS, validate_steps
+    assert TOOL_ARG_SCHEMAS["convert_document"] == {"path": str, "to": str}
+    steps = [PlanStep(tool="convert_document",
+                      args={"path": r"C:\a.jpeg", "to": "png"})]
+    validate_steps(steps)
+
+
+def test_resolve_refs_chains_convert_to_download():
+    """convert_document → download_file via $prev.out_path."""
+    from app.api.ai import _resolve_refs
+    from app.schemas.ai import PlanStepOut
+    done = [PlanStepOut(device="PC", tool="convert_document", args={},
+                        result={"out_path": r"C:\a.png"}, ok=True)]
+    args = _resolve_refs({"path": "$prev.out_path"}, done)
+    assert args["path"] == r"C:\a.png"
+    # numeric refs and the plain past-through
+    args = _resolve_refs({"path": "$0.out_path", "to": "png"}, done)
+    assert args == {"path": r"C:\a.png", "to": "png"}
+    # unresolved ref is a plan error, not a silent wrong path
+    with pytest.raises(PlanError, match="couldn't resolve"):
+        _resolve_refs({"path": "$prev.out_path"}, [])
+
+
 def test_resolve_mentions_ambiguous_stays_missing():
     """Two file mentions → we can't guess which one the model meant."""
     from app.ai.planner import resolve_mentions
