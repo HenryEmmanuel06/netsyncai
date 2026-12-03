@@ -4,8 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowLeftRight, Bot, ChevronDown, ChevronLeft, ChevronRight, FolderGit2, LayoutDashboard, MonitorSmartphone,
-  History, RefreshCw, Settings, ShieldCheck, LogOut, Boxes, Search, HardDrive, Menu, X,
+  ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, Folders, FolderSync, LayoutGrid, Monitor,
+  History, Settings, ShieldCheck, LogOut, Boxes, Search, HardDrive, Menu, Sparkles, X,
 } from "lucide-react";
 import { apiFetch, API_URL } from "@/lib/api";
 import { useAuth, type Auth } from "@/lib/useAuth";
@@ -14,23 +14,23 @@ import { FolderArt, StatusDot } from "@/components/ui";
 import { TransferProvider } from "@/components/TransferCenter";
 import type { Device, SharedFolder } from "@/types";
 
-type NavItem = { href: string; label: string; icon: typeof LayoutDashboard; badge?: "sync" | "access" };
+type NavItem = { href: string; label: string; icon: typeof LayoutGrid; badge?: "sync" | "access" };
 
 const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
   {
     title: "Main menu",
     items: [
-      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-      { href: "/assistant", label: "AI Assistant", icon: Bot },
-      { href: "/files", label: "Files", icon: FolderGit2 },
-      { href: "/sync", label: "Synchronization", icon: RefreshCw, badge: "sync" },
+      { href: "/dashboard", label: "Dashboard", icon: LayoutGrid },
+      { href: "/assistant", label: "AI Assistant", icon: Sparkles },
+      { href: "/files", label: "Files", icon: Folders },
+      { href: "/sync", label: "Synchronization", icon: FolderSync, badge: "sync" },
       { href: "/transfers", label: "Transfers", icon: ArrowLeftRight },
     ],
   },
   {
     title: "Management",
     items: [
-      { href: "/devices", label: "Devices", icon: MonitorSmartphone },
+      { href: "/devices", label: "Devices", icon: Monitor },
       { href: "/permissions", label: "Permissions", icon: ShieldCheck, badge: "access" },
       { href: "/activity", label: "Activity & logs", icon: History },
     ],
@@ -103,21 +103,24 @@ function NavLink({ item, active, count, collapsed }: { item: NavItem; active: bo
   return (
     <Link href={item.href}
       title={collapsed ? item.label : undefined}
-      className={`group relative flex items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-[13px] transition-colors ${
+      className={`group relative flex items-center gap-2.5 rounded-[0.65rem] px-2.5 py-[8px] text-[13px] transition-all ${
         collapsed ? "lg:justify-center lg:px-0 lg:py-2" : ""} ${
         active
-          ? "bg-[var(--color-surface-2)] font-medium text-[var(--color-text)] shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_0_0_1px_var(--color-border)]"
-          : "text-[var(--color-text-dim)] hover:bg-[rgba(255,255,255,0.03)] hover:text-[var(--color-text)]"
+          ? "bg-gradient-to-br from-[#a07bff] via-[#8b5cf6] to-[#7c4dff] font-semibold text-white shadow-[0_6px_18px_-6px_rgba(139,92,246,0.7),inset_0_1px_0_rgba(255,255,255,0.25)]"
+          : "text-[var(--color-text-dim)] hover:bg-[rgba(255,255,255,0.04)] hover:text-[var(--color-text)]"
       }`}>
-      <Icon size={15} className={`shrink-0 ${active ? "text-[var(--color-accent)]" : ""}`} />
+      <Icon size={16} className={`shrink-0 transition-colors ${
+        active ? "text-white" : "text-[var(--color-text-faint)] group-hover:text-[var(--color-text)]"}`} />
       <span className={`truncate ${collapsed ? "lg:hidden" : ""}`}>{item.label}</span>
       {!!count && (
-        <span className={`ml-auto flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--color-primary)] px-1.5 text-[10px] font-bold text-white ${collapsed ? "lg:hidden" : ""}`}>
+        <span className={`ml-auto flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-bold ${
+          active ? "bg-white/25 text-white" : "bg-[var(--color-primary)] text-white"
+        } ${collapsed ? "lg:hidden" : ""}`}>
           {count}
         </span>
       )}
       {!!count && collapsed && (
-        <span className="absolute -right-0.5 -top-0.5 hidden h-2 w-2 rounded-full bg-[var(--color-primary)] lg:block" />
+        <span className="absolute -right-0.5 -top-0.5 hidden h-2 w-2 rounded-full bg-white/90 lg:block" />
       )}
     </Link>
   );

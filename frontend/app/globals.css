@@ -1,5 +1,29 @@
 @import "tailwindcss";
 
+/* Effra — commercial Dalton Maag typeface. Licensed .woff2 files belong in
+   /public/fonts/; any weight that's missing simply falls through to Jost
+   (loaded via next/font) then the system stack. */
+@font-face {
+  font-family: "Effra";
+  src: url("/fonts/effra-regular.woff2") format("woff2");
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "Effra";
+  src: url("/fonts/effra-medium.woff2") format("woff2");
+  font-weight: 500; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "Effra";
+  src: url("/fonts/effra-semibold.woff2") format("woff2");
+  font-weight: 600; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "Effra";
+  src: url("/fonts/effra-bold.woff2") format("woff2");
+  font-weight: 700; font-style: normal; font-display: swap;
+}
+
 /* Neutral charcoal palette — surfaces step up in lightness, borders are
    hairlines, and colour is reserved for the primary action + status. */
 @theme {
@@ -26,6 +50,8 @@
 html, body {
   background: var(--color-bg);
   color: var(--color-text);
+  font-family: "Effra", var(--font-jost), ui-sans-serif, system-ui,
+    -apple-system, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
   /* nothing on the page may push the site wider than the viewport — `clip`
      (unlike hidden) doesn't create a scroll container, so sticky keeps working */
