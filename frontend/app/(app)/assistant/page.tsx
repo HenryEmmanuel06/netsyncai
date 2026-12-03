@@ -10,6 +10,7 @@ import type { Device, SharedFolder, TaskResult } from "@/types";
 
 interface Message {
   prompt: string;
+  ms?: MentionPayload[];          // chips sent with it — reused on confirm
   result?: TaskResult;
   error?: string;
   pending?: boolean;
@@ -78,15 +79,14 @@ export default function AssistantPage() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // @-mention state
+  // @-mention state — picked items live as chips inside the input box;
+  // the typed text itself never carries the refs
   const [mention, setMention] = useState<{ frag: string; start: number } | null>(null);
   const [sel, setSel] = useState(0);
   const [mentions, setMentions] = useState<MentionItem[]>([]);
   const [baseItems, setBaseItems] = useState<MentionItem[] | null>(null);
   const [fileItems, setFileItems] = useState<MentionItem[]>([]);
   const [fileBusy, setFileBusy] = useState(false);
-  // files queued via their checkbox — spliced into the prompt on pick/send
-  const [checked, setChecked] = useState<MentionItem[]>([]);
   const devRole = useRef<Record<string, string>>({});
   const itemsLoadedAt = useRef(0);
 
@@ -210,33 +210,32 @@ export default function AssistantPage() {
   const open = mention !== null && (items.length > 0 || fileBusy);
 
   function toggleCheck(item: MentionItem) {
-    const has = checked.some((x) => x.ref === item.ref && x.path === item.path);
-    setChecked(has ? checked.filter((x) => !(x.ref === item.ref && x.path === item.path))
-                   : [...checked, item]);
-    setMentions((ms) => has
-      ? ms.filter((m) => !(m.ref === item.ref && m.path === item.path))
-      : [...ms, item]);
+    const has = mentions.some((m) => m.ref === item.ref && m.path === item.path);
+    setMentions(has
+      ? mentions.filter((m) => !(m.ref === item.ref && m.path === item.path))
+      : [...mentions, item]);
   }
 
+  /** A pick becomes a chip in the input — the "@frag" text is removed
+   * and the chip carries the mention instead of inline text. */
   function pick(item: MentionItem) {
     const el = inputRef.current;
     const caret = el?.selectionStart ?? prompt.length;
-    const before = prompt.slice(0, mention!.start);
-    const after = prompt.slice(caret);
-    // queued files join the prompt ahead of this pick — "move @f1 @f2 @dest"
-    const queued = checked.filter((c) => !(c.ref === item.ref && c.path === item.path));
-    const refs = [...queued.map((c) => c.ref), item.ref].join(" ");
-    const next = `${before}${refs} ${after}`;
+    const next = prompt.slice(0, mention!.start) + prompt.slice(caret);
     setPrompt(next);
     setMentions((ms) => [...ms.filter((m) => !(m.ref === item.ref && m.path === item.path)), item]);
-    setChecked([]);
     setMention(null);
     setFileItems([]);
     requestAnimationFrame(() => {
-      const pos = before.length + refs.length + 1;
+      const pos = mention!.start;
       el?.focus();
       el?.setSelectionRange(pos, pos);
     });
+  }
+
+  function removeChip(item: MentionItem) {
+    setMentions((ms) => ms.filter((m) => !(m.ref === item.ref && m.path === item.path)));
+    inputRef.current?.focus();
   }
 
   function onChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -248,6 +247,11 @@ export default function AssistantPage() {
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    // empty input + Backspace pops the last chip — email-style tokens
+    if (e.key === "Backspace" && !prompt && mentions.length) {
+      setMentions((ms) => ms.slice(0, -1));
+      return;
+    }
     if (!open) return;
     if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(s + 1, items.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
@@ -264,11 +268,9 @@ export default function AssistantPage() {
     });
   }
 
-  function liveMentions(p: string): MentionPayload[] {
-    // only send refs still present in the prompt (the user may have deleted one)
-    const low = p.toLowerCase();
+  function liveMentions(_p: string): MentionPayload[] {
+    // chips are the source of truth — all of them go with the request
     return mentions
-      .filter((m) => low.includes(m.ref.toLowerCase()))
       .map(({ label: _l, hint: _h, status: _s, isDir: _d, ...m }) => m);
   }
 
@@ -276,27 +278,21 @@ export default function AssistantPage() {
     e.preventDefault();
     // (Enter-with-open-panel picks instead — onKeyDown preventDefaults it,
     // so reaching here always means "send")
-    let p = prompt;
-    if (checked.length) {
-      // splice queued file refs where the @-fragment is (or at the end)
-      const refs = checked.map((c) => c.ref).join(" ");
-      p = mention
-        ? `${prompt.slice(0, mention.start)}${refs} ${prompt.slice(inputRef.current?.selectionStart ?? prompt.length)}`
-        : `${p} ${refs}`;
-      setChecked([]);
-    }
-    // strip stray "@" left over from mid-mention typing
-    p = p.replace(/@(?=[\s,.;:!?]|$)/g, " ").replace(/\s+/g, " ").trim();
+    // strip stray "@" left over from mid-mention typing, then append the
+    // chip refs so the planner sees them in the text too
+    const refs = mentions.map((m) => m.ref).join(" ");
+    const p = `${prompt.replace(/@(?=[\s,.;:!?]|$)/g, " ").replace(/\s+/g, " ").trim()} ${refs}`.trim();
     if (!p || !token) return;
     const ms = liveMentions(p);
     setPrompt("");
+    setMentions([]);
     setMention(null);
     setFileItems([]);
-    setHistory((h) => [...h, { prompt: p, pending: true }]);
+    setHistory((h) => [...h, { prompt: p, ms, pending: true }]);
     try {
       const result = await run(p, confirm, ms);
       setHistory((h) =>
-        h.map((m) => (m.prompt === p && m.pending ? { prompt: p, result } : m))
+        h.map((m) => (m.prompt === p && m.pending ? { prompt: p, ms, result } : m))
       );
       autoDownload(result);
     } catch (err) {
@@ -336,7 +332,7 @@ export default function AssistantPage() {
   }
 
   async function confirmStep(msg: Message) {
-    const ms = liveMentions(msg.prompt);
+    const ms = msg.ms ?? liveMentions(msg.prompt);
     setHistory((h) => h.map((m) => (m === msg ? { ...msg, pending: true } : m)));
     try {
       const result = await run(msg.prompt, true, ms);
@@ -467,9 +463,8 @@ export default function AssistantPage() {
                   </div>
                   {g.rows.map((it) => {
                     const idx = items.indexOf(it);
-                    const isChecked = it.kind === "file" && (
-                      checked.some((x) => x.ref === it.ref && x.path === it.path)
-                      || prompt.toLowerCase().includes(it.ref.toLowerCase()));
+                    const isChecked = it.kind === "file"
+                      && mentions.some((x) => x.ref === it.ref && x.path === it.path);
                     return (
                       <div
                         key={`${it.ref}-${it.path ?? it.device_id ?? ""}`}
@@ -511,30 +506,39 @@ export default function AssistantPage() {
               )}
             </div>
           )}
-          {checked.length > 0 && (
-            <div className="mb-1.5 flex flex-wrap gap-1.5">
-              {checked.map((c) => (
-                <span key={`${c.ref}-${c.path}`} className="chip">
-                  {c.label}
-                  <button type="button" title="Remove"
-                    onMouseDown={(e) => { e.preventDefault(); toggleCheck(c); }}
-                    className="text-[var(--color-text-dim)] hover:text-[var(--color-danger)]">
-                    <X size={11} />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-          <div className="input flex items-center gap-2 !py-2">
+          {/* mentions are chips inside the composer — type text between
+              them, @ opens the picker again, Backspace pops the last chip */}
+          <div className="input flex flex-wrap items-center gap-1.5 !py-2">
+            {mentions.map((c) => (
+              <span key={`${c.ref}-${c.path ?? c.device_id ?? ""}`}
+                title={c.path || c.device_name || c.ref}
+                className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium ${
+                  c.kind === "device"
+                    ? "bg-[rgba(52,211,153,0.12)] text-[var(--color-online)]"
+                    : c.kind === "folder"
+                    ? "bg-[rgba(139,92,246,0.15)] text-[var(--color-accent)]"
+                    : "bg-[var(--color-surface-3)] text-[var(--color-text)]"}`}>
+                {c.kind === "device" ? <Monitor size={11} />
+                  : c.kind === "folder" ? <Folder size={11} />
+                  : <FileIcon name={c.label} size={11} />}
+                <span className="max-w-[140px] truncate">{c.label}</span>
+                <button type="button" title="Remove"
+                  onMouseDown={(e) => { e.preventDefault(); removeChip(c); }}
+                  className="opacity-60 hover:opacity-100">
+                  <X size={10} />
+                </button>
+              </span>
+            ))}
             <input
               ref={inputRef}
               value={prompt}
               onChange={onChange}
               onKeyDown={onKeyDown}
               onBlur={() => setTimeout(() => { setMention(null); setFileItems([]); }, 150)}
-              placeholder="e.g. 'add @report.pdf to @uche's @Videos folder'"
-              className="flex-1 bg-transparent text-sm outline-none" />
-            <button type="submit" className="btn btn-primary !px-3 !py-2" aria-label="Send" disabled={!prompt.trim()}>
+              placeholder={mentions.length ? "" : "e.g. 'add @report.pdf to @uche's @Videos folder'"}
+              className="min-w-[90px] flex-1 bg-transparent text-sm outline-none" />
+            <button type="submit" className="btn btn-primary ml-auto !px-3 !py-2" aria-label="Send"
+              disabled={!prompt.trim() && !mentions.length}>
               <SendHorizontal size={16} />
             </button>
           </div>
