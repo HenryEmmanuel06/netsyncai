@@ -14,6 +14,10 @@ const MAC_URL =
   WIN_URL.replace(/netsync-agent\.exe$/, "netsync-agent-macos");
 
 const WIN_ASSET = "netsync-agent.exe";
+// prefer the DMG — a disk image mounts a real filesystem, so the
+// launcher keeps its exec bit even after messaging-app transport; the
+// zip is the fallback for direct browser downloads
+const MAC_ASSET_DMG = "NetSyncAI-macos.dmg";
 const MAC_ASSET = "netsync-agent-macos";
 
 export function isMac(): boolean {
@@ -56,17 +60,26 @@ export function useAgentDownload(): { url: string; label: string; note?: string 
         if (!alive || !rel) return;
         const assets: { name?: string; browser_download_url?: string }[] =
           rel.assets ?? [];
-        const hit = assets.find((a) => a.name === want
-          || (isMac() && a.name?.startsWith(MAC_ASSET)));
+        const hit = isMac()
+          ? assets.find((a) => a.name === MAC_ASSET_DMG)
+            ?? assets.find((a) => a.name?.startsWith(MAC_ASSET))
+          : assets.find((a) => a.name === want);
         if (hit?.browser_download_url) {
+          const dmg = isMac() && hit.name === MAC_ASSET_DMG;
           setResolved({
             url: hit.browser_download_url,
             note: isMac()
-              ? "Works on Intel and Apple Silicon Macs. Unzip the download, then " +
-                "right-click → Open “NetSync Agent.command” (Gatekeeper asks once — " +
-                "the app isn't signed yet). First run unpacks its bundled Python and " +
-                "installs components — needs internet once, then the NetSync window " +
-                "opens and stays connected while it runs."
+              ? (dmg
+                ? "Works on Intel and Apple Silicon Macs. Open the .dmg, drag " +
+                  "NetSyncAI to your Desktop, then right-click → Open “NetSync " +
+                  "Agent.command” (Gatekeeper asks once — the app isn't signed " +
+                  "yet). First run unpacks its bundled Python and installs " +
+                  "components — needs internet once."
+                : "Works on Intel and Apple Silicon Macs. Unzip the download, then " +
+                  "right-click → Open “NetSync Agent.command” (Gatekeeper asks " +
+                  "once — the app isn't signed yet). If the launcher says " +
+                  "'access privileges', the file lost its exec bit in transit — " +
+                  "grab the .dmg instead or see README FIRST.txt.")
               : undefined,
           });
         } else if (isMac() && rel.tag_name) {

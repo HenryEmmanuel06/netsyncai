@@ -37,7 +37,22 @@ jobs:
           python-version: "3.13"
       - run: pip install -r requirements.txt -r requirements-dev.txt
       - run: python -m PyInstaller --noconfirm agent-mac.spec
+      # Universal bundle (launcher + both Pythons). A zip alone loses the
+      # .command exec bit when a messenger or odd extractor repacks it —
+      # a DMG mounts a real filesystem, so permissions always survive.
+      - name: Pack universal bundle (zip + dmg)
+        working-directory: ..
+        run: |
+          python3 make_mac_zip.py --root mac_bundle --out desktop_agent/dist/netsync-agent-macos.zip
+          mkdir -p desktop_agent/dist/dmg-stage
+          cp -R mac_bundle/NetSyncAI desktop_agent/dist/dmg-stage/NetSyncAI
+          chmod +x "desktop_agent/dist/dmg-stage/NetSyncAI/NetSync Agent.command"
+          hdiutil create -volname NetSyncAI -srcfolder desktop_agent/dist/dmg-stage \
+            -ov -format UDZO desktop_agent/dist/NetSyncAI-macos.dmg
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          files: desktop_agent/dist/netsync-agent-macos
+          files: |
+            desktop_agent/dist/netsync-agent-macos
+            desktop_agent/dist/netsync-agent-macos.zip
+            desktop_agent/dist/NetSyncAI-macos.dmg
