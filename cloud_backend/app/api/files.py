@@ -182,6 +182,16 @@ async def convert_document(
     return result
 
 
+async def _shared_roots(device_id: str) -> list[str]:
+    """Paths of the folders this device's agent shares — an empty-path
+    browse returns the root listing instead of directory entries."""
+    try:
+        res = await dispatch(device_id, "browse_folder", {"path": ""}, timeout=20)
+    except (DeviceOffline, CommandTimeout, CommandFailed):
+        return []
+    return [r["path"] for r in res.get("roots", []) if r.get("path")]
+
+
 async def _browse_search(device_id: str, root: str, q: str,
                          ext: str | None) -> list[dict]:
     """Fallback for a colleague device whose index missed the file — the
@@ -259,11 +269,15 @@ async def search(
             r for r in results
             if _under_roots(r.get("path", ""), allowed_roots)
         ]
-        # colleague index may lag behind disk — merge a bounded live
-        # browse of the granted roots (same as search-all)
+        roots = [r["root_path"] for r in allowed_roots]
+    else:
+        # own device — discover its shared roots so folders appear too
+        roots = await _shared_roots(device_id)
+    # the index can lag behind disk (and holds no folders) — merge a
+    # bounded live browse of the accessible roots
+    if roots:
         browsed = await asyncio.gather(
-            *[_browse_search(device_id, r["root_path"], q, ext)
-              for r in allowed_roots[:4]])
+            *[_browse_search(device_id, r, q, ext) for r in roots[:4]])
         seen_p = {r.get("path") for r in results}
         results += [
             r for r in (x for group in browsed for x in group)

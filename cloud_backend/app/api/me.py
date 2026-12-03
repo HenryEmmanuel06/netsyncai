@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
 
 from app.api.deps import current_auth, get_device_store
-from app.api.files import _browse_search
+from app.api.files import _browse_search, _shared_roots
 from app.errors import http_404
 from app.networking.connections import manager
 from app.orchestration.dispatcher import (
@@ -171,16 +171,22 @@ async def search_all(
             return {"device_id": device_id, "device_name": meta["name"],
                     "status": "offline", "results": []}
         results = res.get("results", [])
-        if meta["roots"] is not None:
+        roots = meta["roots"]
+        if roots is not None:
             results = [r for r in results
                        if any(_norm_under(r.get("path", ""), root)
-                              for root in meta["roots"])]
-            # a colleague agent's index can always lag behind disk —
-            # merge a bounded live browse of the granted roots so a
-            # file visible in the Files page is always findable
+                              for root in roots)]
+        else:
+            # own device — the index holds files only, so folders inside
+            # its shared roots need the live browse too
+            roots = await _shared_roots(device_id)
+        # an agent's index can lag behind disk — merge a bounded live
+        # browse of the accessible roots so anything visible in the
+        # Files page (files AND folders) is always findable
+        if roots:
             browsed = await asyncio.gather(
                 *[_browse_search(device_id, root, q, ext)
-                  for root in meta["roots"][:4]])
+                  for root in roots[:4]])
             seen_p = {r.get("path") for r in results}
             results += [
                 r for r in (x for group in browsed for x in group)
