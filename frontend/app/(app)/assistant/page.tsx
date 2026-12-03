@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bot, Check, Folder, FolderSearch, FolderSync, Monitor, Send, SendHorizontal, ShieldAlert, X } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { Bot, Check, Download, Folder, FolderSearch, FolderSync, Monitor, Send, SendHorizontal, ShieldAlert, X } from "lucide-react";
+import { apiFetch, API_URL } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
 import { FileIcon, Spinner, StatusDot } from "@/components/ui";
 import type { Device, SharedFolder, TaskResult } from "@/types";
@@ -271,6 +271,22 @@ export default function AssistantPage() {
     }
   }
 
+  /** A finished download step carries a one-shot URL — blob-fetch with the
+   * auth header (an <a> can't send it) and hand it to the browser. */
+  async function saveChatFile(res: { download_url: string; name?: string; size?: number }) {
+    const r = await fetch(`${API_URL}${res.download_url}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!r.ok) return;
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = res.name || "download";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   async function confirmStep(msg: Message) {
     const ms = liveMentions(msg.prompt);
     setHistory((h) => h.map((m) => (m === msg ? { ...msg, pending: true } : m)));
@@ -357,6 +373,14 @@ export default function AssistantPage() {
                       <span className="font-mono">{s.tool}</span>
                       {s.device && <span className="text-[var(--color-text-dim)]"> on {s.device}</span>}
                       {s.error && <div className="text-[var(--color-danger)]">{s.error}</div>}
+                      {s.ok && (s.result as { download_url?: string; name?: string; size?: number } | null)?.download_url && (
+                        <button
+                          onClick={() => saveChatFile(s.result as { download_url: string; name?: string })}
+                          className="btn btn-primary mt-1 !px-3 !py-1.5 text-xs">
+                          <Download size={13} />
+                          {(s.result as { name?: string }).name || "Save file"}
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}

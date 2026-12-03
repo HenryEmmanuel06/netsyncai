@@ -13,13 +13,17 @@ write ops need the matching bit — "viewer" grants get a clear refusal.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
+import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 
 from app.ai.planner import PlanError, generate_plan, needs_confirmation
 from app.api.deps import current_auth, get_device_store
-from app.errors import http_422
+from app.errors import http_404, http_422
+from app.networking import transfers
 from app.orchestration.dispatcher import (
     CommandFailed,
     CommandTimeout,
@@ -29,6 +33,7 @@ from app.orchestration.dispatcher import (
 from app.protocol import (
     PERM_BROWSE, PERM_CREATE_FOLDER, PERM_DELETE, PERM_DOWNLOAD, PERM_MOVE,
     PERM_RENAME, PERM_START_SYNC, PERM_UPLOAD,
+    MessageType, TransferBegin,
 )
 from app.schemas.ai import PlanStepOut, TaskRequest, TaskResponse
 from app.security.jwt import AuthContext
@@ -37,6 +42,14 @@ from app.services.device_registry import DeviceStore
 
 log = logging.getLogger("netsync.ai")
 router = APIRouter(prefix="/ai", tags=["ai"])
+
+TRANSFER_TIMEOUT = 300.0
+# chat downloads ride through backend RAM — cap them; bigger files belong
+# to the streaming Files-page download
+MAX_CHAT_DOWNLOAD = 64 * 1024 * 1024
+# transfer_id → (expires_at, user_id, filename, bytes); one-shot fetches
+_chat_downloads: dict[str, tuple[float, str, str, bytes]] = {}
+CHAT_DOWNLOAD_TTL = 15 * 60
 
 # permission bit each path arg needs when the step targets a COLLEAGUE's
 # device (own devices skip this — the agent's own ACLs apply there)
@@ -96,6 +109,74 @@ async def _check_step_permissions(
         return ("you don't have access to that path — it isn't inside a "
                 "folder shared with you"), roots
     return None, roots
+
+
+def _evict_downloads() -> None:
+    now = time.time()
+    for tid, (exp, *_rest) in list(_chat_downloads.items()):
+        if exp < now:
+            _chat_downloads.pop(tid, None)
+    while len(_chat_downloads) > 20:            # memory bound
+        _chat_downloads.pop(next(iter(_chat_downloads)))
+
+
+async def _collect_chat_download(
+    queue: asyncio.Queue, dispatch_task: asyncio.Task,
+    transfer_id: str, user_id: str,
+) -> dict:
+    """Pull the agent's TRANSFER_* stream into a browser-fetchable buffer
+    and hand the UI a one-shot URL — a chat reply can't stream bytes."""
+    try:
+        first = await asyncio.wait_for(queue.get(), TRANSFER_TIMEOUT)
+        if first.type is not MessageType.TRANSFER_BEGIN:
+            raise CommandFailed("download failed — the agent refused it")
+        begin = TransferBegin.model_validate(first.payload)
+        if begin.size and begin.size > MAX_CHAT_DOWNLOAD:
+            raise CommandFailed(
+                "file is too large to fetch through chat — "
+                "use the Files page to download it")
+        data = bytearray()
+        while True:
+            env = await asyncio.wait_for(queue.get(), TRANSFER_TIMEOUT)
+            if env.type is MessageType.TRANSFER_CHUNK:
+                data += transfers.decode_chunk(env)
+            elif env.type is MessageType.TRANSFER_END:
+                break
+            elif env.type is MessageType.TRANSFER_ABORT:
+                raise CommandFailed(
+                    env.payload.get("reason") or "transfer aborted")
+    except asyncio.TimeoutError as exc:
+        raise CommandTimeout() from exc
+    finally:
+        transfers.unregister(transfer_id)
+        try:
+            await dispatch_task   # drain the agent's command.result
+        except Exception:
+            pass
+    _evict_downloads()
+    _chat_downloads[transfer_id] = (
+        time.time() + CHAT_DOWNLOAD_TTL, user_id, begin.name, bytes(data))
+    return {
+        "download_url": f"/api/v1/ai/download/{transfer_id}",
+        "name": begin.name,
+        "size": len(data),
+    }
+
+
+@router.get("/download/{transfer_id}")
+async def chat_download(
+    transfer_id: str,
+    auth: AuthContext = Depends(current_auth),
+):
+    item = _chat_downloads.pop(transfer_id, None)
+    if item is None or item[1] != auth.user_id or item[0] < time.time():
+        raise http_404("download expired")
+    name = item[2].replace('"', "_")
+    return Response(
+        content=item[3],
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
 
 
 def _scope_to_grants(result, tool: str, roots: list[dict]):
@@ -178,8 +259,23 @@ async def run_task(
             out.append(entry)
             break
         try:
-            entry.result = await dispatch(device_id, step.tool, step.args, timeout=60)
-            entry.result = _scope_to_grants(entry.result, step.tool, roots)
+            if step.tool == "download_file":
+                # like the REST download: a transfer_id + queue ride along,
+                # but the bytes land in a one-shot chat link instead of an
+                # HTTP stream
+                tid = str(uuid.uuid4())
+                queue = transfers.register(tid)
+                task = asyncio.create_task(dispatch(
+                    device_id, "download_file",
+                    {**step.args, "transfer_id": tid},
+                    timeout=TRANSFER_TIMEOUT))
+                entry.result = await _collect_chat_download(
+                    queue, task, tid, auth.user_id)
+            else:
+                entry.result = await dispatch(
+                    device_id, step.tool, step.args, timeout=60)
+                entry.result = _scope_to_grants(
+                    entry.result, step.tool, roots)
             entry.ok = True
         except (DeviceOffline, CommandTimeout, CommandFailed) as exc:
             entry.ok = False
