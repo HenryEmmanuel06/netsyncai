@@ -359,7 +359,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
         <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-[1400px] p-4 sm:p-6 lg:p-8">{children}</div>
+          {/* min-h-full + flex lets full-height pages (chat/assistant) claim
+              the viewport with flex-1 while taller content still scrolls */}
+          <div className="mx-auto flex min-h-full w-full max-w-[1400px] flex-col p-4 sm:p-6 lg:p-8">{children}</div>
         </main>
       </div>
     </div>

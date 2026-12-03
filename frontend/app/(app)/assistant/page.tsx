@@ -93,10 +93,12 @@ export default function AssistantPage() {
   async function ensureItems() {
     if (baseItems || !token) return;
     try {
-      const [devices, shares] = await Promise.all([
+      const [allDevices, shares] = await Promise.all([
         apiFetch<Device[]>("/api/v1/devices", token),
         apiFetch<{ owned: SharedFolder[]; granted: SharedFolder[] }>("/api/v1/sharing", token),
       ]);
+      // revoked devices are deleted — never offer them as @-targets
+      const devices = allDevices.filter((d) => !d.revoked_at);
       const items: MentionItem[] = [];
       const ownIds = new Set(devices.map((d) => d.id));
       for (const d of devices) {
@@ -282,7 +284,7 @@ export default function AssistantPage() {
   }
 
   return (
-    <div className="mx-auto flex h-full max-w-3xl flex-col">
+    <div className="mx-auto flex w-full min-h-0 max-w-3xl flex-1 flex-col">
       <div className="mb-4">
         <h1 className="text-xl font-semibold">AI Assistant</h1>
         <p className="text-xs text-[var(--color-text-dim)]">
