@@ -344,6 +344,20 @@ def resolve_mentions(
                     None)
                 if m:
                     s.args["dest_device"] = m["device_name"]
+        if s.tool == "create_folder" and prompt:
+            # "create a folder in <mention> called my tests" — the model
+            # tends to reuse the mention's parent path verbatim; the new
+            # folder's name must be appended or it just mkdir's the
+            # already-existing root and reports a fake success
+            name_m = re.search(
+                r"(?:called|named|call\s+it|name\s+(?:it|the\s+folder))"
+                r"\s+['\"]?([^'\"\n?.]+)", prompt, re.I)
+            p = s.args.get("path")
+            if name_m and p:
+                want = name_m.group(1).strip()
+                cur = p.replace("/", "\\").rstrip("\\").split("\\")[-1]
+                if want.lower() != cur.lower():
+                    s.args["path"] = p.rstrip("/\\") + "/" + want
         if not s.device:
             m = used or (mentions[0] if len(mentions) == 1 else None)
             if m and m.get("device_name"):

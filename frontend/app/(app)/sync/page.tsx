@@ -229,13 +229,31 @@ function RequestCard({ r, devices, token, onRespond }: {
   r: SyncRequest; devices: Device[]; token: string;
   onRespond: (id: string, accept: boolean,
               dest?: { device_id: string; root_path?: string;
-                       to_downloads?: boolean }) => void;
+                       to_downloads?: boolean }) => Promise<void>;
 }) {
   const [dev, setDev] = useState("");
   const [folders, setFolders] = useState<SharedFolderInfo[] | null>(null);
   const [root, setRoot] = useState("");
   const [destKind, setDestKind] = useState<"downloads" | "pick">("downloads");
   const [ownDevices, setOwnDevices] = useState<Device[]>(devices);
+  // busy state so the request can't be double-submitted while the
+  // accept/decline call is in flight
+  const [pending, setPending] = useState<"accept" | "decline" | null>(null);
+
+  async function respond(accept: boolean) {
+    if (pending) return;
+    setPending(accept ? "accept" : "decline");
+    try {
+      await onRespond(r.id, accept,
+        accept && r.needs_folder
+          ? destKind === "downloads"
+            ? { device_id: dev, to_downloads: true }
+            : { device_id: dev, root_path: root }
+          : undefined);
+    } finally {
+      setPending(null);
+    }
+  }
 
   // the request can arrive before the page's device fetch lands — fall
   // back to fetching our own devices so the picker is never empty
@@ -290,16 +308,15 @@ function RequestCard({ r, devices, token, onRespond }: {
             </div>
           </div>
           <div className="flex gap-2">
-            <button className="btn btn-ghost" onClick={() => onRespond(r.id, false)}>Decline</button>
+            <button className="btn btn-ghost" disabled={!!pending}
+              onClick={() => respond(false)}>
+              {pending === "decline" && <Spinner size={12} />} Decline
+            </button>
             <button className="btn btn-primary"
-              disabled={!!r.needs_folder && (!dev || (destKind === "pick" && !root))}
-              onClick={() => onRespond(r.id, true,
-                r.needs_folder
-                  ? destKind === "downloads"
-                    ? { device_id: dev, to_downloads: true }
-                    : { device_id: dev, root_path: root }
-                  : undefined)}>
-              <Check size={14} /> Accept & sync
+              disabled={!!pending || (!!r.needs_folder && (!dev || (destKind === "pick" && !root)))}
+              onClick={() => respond(true)}>
+              {pending === "accept" ? <Spinner size={13} /> : <Check size={14} />}
+              {pending === "accept" ? "Accepting…" : "Accept & sync"}
             </button>
           </div>
         </div>

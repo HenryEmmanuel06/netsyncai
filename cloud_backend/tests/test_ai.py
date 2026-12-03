@@ -345,6 +345,20 @@ def test_guess_query_all_the_pdf_files():
     validate_steps(steps)
 
 
+def test_create_folder_appends_name():
+    """'create a folder in @X called my test' → path gets \my test."""
+    from app.ai.planner import resolve_mentions
+    steps = [PlanStep(tool="create_folder",
+                      args={"path": r"C:\U\Desktop\shared"})]
+    resolve_mentions(steps, [], "create a folder in @X called my test")
+    assert steps[0].args["path"] == r"C:\U\Desktop\shared/my test"
+    # already-named path stays untouched
+    steps = [PlanStep(tool="create_folder",
+                      args={"path": r"C:\U\Desktop\shared\my test"})]
+    resolve_mentions(steps, [], "create a folder in @X called my test")
+    assert steps[0].args["path"] == r"C:\U\Desktop\shared\my test"
+
+
 def test_match_device_reasoning_blob():
     """'uches laptop name is uche which is correct…' still finds uche."""
     from app.api.ai import _match_device
