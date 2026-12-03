@@ -257,6 +257,29 @@ def test_resolve_mentions_copy_dst_from_folder():
     assert steps[0].args["dst"] == r"C:\out\Docs\a.pdf"
 
 
+def test_guess_query_patterns():
+    from app.ai.planner import _guess_query
+    assert _guess_query("files named proposals") == "proposals"
+    assert _guess_query(
+        "show me the list of files that contains ub in @Downloads") == "ub"
+    assert _guess_query("find files containing report.pdf") == "report.pdf"
+    assert _guess_query("files named foo in @Docs") == "foo"
+    assert _guess_query("delete the folder") is None
+
+
+def test_resolve_mentions_search_scopes_to_folder():
+    """'files containing ub in @Downloads' → query + folder path scope."""
+    from app.ai.planner import resolve_mentions
+    steps = [PlanStep(tool="search_files", args={})]
+    resolve_mentions(steps, [
+        {"ref": "@Downloads", "kind": "folder", "device_name": "PC",
+         "path": r"C:\u\Downloads", "access": "editor"},
+    ], "show me files that contains ub in @Downloads")
+    assert steps[0].args["query"] == "ub"
+    assert steps[0].args["path"] == r"C:\u\Downloads"
+    assert steps[0].device == "PC"
+
+
 def test_resolve_mentions_ambiguous_stays_missing():
     """Two file mentions → we can't guess which one the model meant."""
     from app.ai.planner import resolve_mentions

@@ -219,9 +219,15 @@ PATH_ARG_TOOLS = {
 
 
 def _guess_query(prompt: str) -> str | None:
-    """'files named proposals' → 'proposals'; 'find the report' → 'report'."""
-    m = re.search(r"(?:named|called|like)\s+[\"']?(.+?)[\"']?\s*[.?!]?\s*$",
-                  prompt, re.I)
+    """'files named proposals' → 'proposals';
+    'files that contains ub in @Downloads' → 'ub';
+    'find the report' → 'report'."""
+    m = re.search(
+        r"(?:named|called|like|contain(?:s|ing)?|match(?:ing|es)?)\s+"
+        r"[\"']?(.+?)[\"']?\s*"
+        # the term ends before a folder/location phrase or the @-mention
+        r"(?:\s+(?:in|inside|within|under|on|from)\s+.+|\s*@.+|[.?!]?\s*)$",
+        prompt, re.I)
     if not m:
         m = re.search(
             r"(?:search(?:ing)?|find|look(?:ing)?\s+for|for)\s+"
@@ -248,9 +254,14 @@ def resolve_mentions(
 
     for s in steps:
         used: dict | None = None
-        if s.tool == "search_files" and "query" not in s.args:
-            if q := _guess_query(prompt):
-                s.args["query"] = q
+        if s.tool == "search_files":
+            if "query" not in s.args:
+                if q := _guess_query(prompt):
+                    s.args["query"] = q
+            # a @folder mention also scopes the search to that folder
+            if d and "path" not in s.args:
+                s.args["path"] = d["path"]
+                used = used or d
         if s.tool in PATH_ARG_TOOLS and "path" not in s.args:
             used = f or d
             if used:
