@@ -567,7 +567,16 @@ export default function AssistantPage() {
                     <ShieldAlert size={14} /> This plan can change or delete files — run it anyway?
                   </button>
                 )}
-                {m.result.steps.map((s, j) => (
+                {m.result.steps.map((s, j) => {
+                  const res = s.result as {
+                    download_url?: string; name?: string; size?: number;
+                    results?: { name: string; path?: string; is_dir?: boolean; size?: number }[];
+                    entries?: { name: string; path?: string; is_dir?: boolean; size?: number }[];
+                    roots?: { path: string; label?: string }[];
+                  } | null;
+                  const listing = (res?.results ?? res?.entries ?? []).slice(0, 8);
+                  const moreCount = (res?.results ?? res?.entries ?? []).length - listing.length;
+                  return (
                   <div key={j} className="flex items-start gap-2 text-xs">
                     <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
                       s.ok === true ? "bg-[rgba(52,211,153,0.2)] text-[var(--color-online)]"
@@ -579,29 +588,55 @@ export default function AssistantPage() {
                       <span className="font-mono">{s.tool}</span>
                       {s.device && <span className="text-[var(--color-text-dim)]"> on {s.device}</span>}
                       {s.error && <div className="text-[var(--color-danger)]">{s.error}</div>}
-                      {s.ok && (s.result as { download_url?: string; name?: string; size?: number } | null)?.download_url && (() => {
-                        const res = s.result as { download_url: string; name?: string; size?: number };
-                        return (
-                          <button
-                            onClick={() => saveChatFile(res)}
-                            title="Save again to your Downloads"
-                            className="mt-1.5 flex w-full items-center gap-2.5 rounded-lg border border-[var(--color-border)] bg-[rgba(0,0,0,0.22)] p-2.5 text-left transition-colors hover:border-[rgba(139,92,246,0.6)]">
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[rgba(139,92,246,0.15)] text-[var(--color-accent)]">
-                              <Download size={15} />
+                      {listing.length > 0 && (
+                        <div className="mt-1.5 space-y-px overflow-hidden rounded-lg border border-[var(--color-border)] bg-[rgba(0,0,0,0.22)] py-1">
+                          {listing.map((r, k) => (
+                            <div key={k} className="flex items-center gap-2 px-2.5 py-1">
+                              <FileIcon name={r.name} isDir={r.is_dir} size={13} />
+                              <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-text)]">{r.name}</span>
+                              {r.size != null && (
+                                <span className="shrink-0 text-[10px] text-[var(--color-text-faint)]">{formatBytes(r.size)}</span>
+                              )}
+                            </div>
+                          ))}
+                          {moreCount > 0 && (
+                            <div className="px-2.5 py-1 text-[10.5px] text-[var(--color-text-faint)]">
+                              +{moreCount} more — ask to narrow it down
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {res?.roots && !listing.length && (
+                        <div className="mt-1.5 space-y-px overflow-hidden rounded-lg border border-[var(--color-border)] bg-[rgba(0,0,0,0.22)] py-1">
+                          {res.roots.slice(0, 8).map((r, k) => (
+                            <div key={k} className="flex items-center gap-2 px-2.5 py-1">
+                              <Folder size={13} className="text-[var(--color-accent)]" />
+                              <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-text)]">{r.label || r.path}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {s.ok && res?.download_url && (
+                        <button
+                          onClick={() => saveChatFile(res as { download_url: string; name?: string })}
+                          title="Save again to your Downloads"
+                          className="mt-1.5 flex w-full items-center gap-2.5 rounded-lg border border-[var(--color-border)] bg-[rgba(0,0,0,0.22)] p-2.5 text-left transition-colors hover:border-[rgba(139,92,246,0.6)]">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[rgba(139,92,246,0.15)] text-[var(--color-accent)]">
+                            <Download size={15} />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[13px] font-medium text-[var(--color-text)]">{res.name || "file"}</span>
+                            <span className="text-[10.5px] text-[var(--color-text-faint)]">
+                              {res.size ? `${formatBytes(res.size)} · ` : ""}downloaded
                             </span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-[13px] font-medium text-[var(--color-text)]">{res.name || "file"}</span>
-                              <span className="text-[10.5px] text-[var(--color-text-faint)]">
-                                {res.size ? `${formatBytes(res.size)} · ` : ""}downloaded
-                              </span>
-                            </span>
-                            <span className="shrink-0 rounded-md bg-[var(--color-primary)] px-2.5 py-1 text-[11px] font-semibold text-white">Save</span>
-                          </button>
-                        );
-                      })()}
+                          </span>
+                          <span className="shrink-0 rounded-md bg-[var(--color-primary)] px-2.5 py-1 text-[11px] font-semibold text-white">Save</span>
+                        </button>
+                      )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
