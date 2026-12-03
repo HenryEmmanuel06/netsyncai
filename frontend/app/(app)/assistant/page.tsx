@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bot, Check, CheckSquare, Download, Folder, FolderSearch, FolderSync, History, Monitor, Pencil, Plus, Send, SendHorizontal, ShieldAlert, Square, Trash2, X } from "lucide-react";
+import { Bot, Check, CheckSquare, Download, Folder, FolderSearch, FolderSync, History, Monitor, Pencil, Plus, Search, Send, SendHorizontal, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import { apiFetch, API_URL } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
 import { formatBytes } from "@/lib/format";
-import { FileIcon, Spinner, StatusDot } from "@/components/ui";
+import { FileIcon, Modal, Spinner, StatusDot } from "@/components/ui";
 import type { Device, SharedFolder, TaskResult } from "@/types";
 
 interface Message {
@@ -205,6 +205,8 @@ export default function AssistantPage() {
   const [curId, setCurId] = useState(() => crypto.randomUUID());
   const [convs, setConvs] = useState<Convo[]>([]);
   const [histOpen, setHistOpen] = useState(false);
+  const [histQuery, setHistQuery] = useState("");
+  const [histSel, setHistSel] = useState<Set<string>>(new Set());
   const storageKey = `netsync-ai-chat:${userId ?? "anon"}`;
   const restored = useRef(false);
 
@@ -273,6 +275,37 @@ export default function AssistantPage() {
       editorRef.current.innerHTML = c.html ?? "";
       rebuildFromDom();
     }
+    setHistOpen(false);
+  }
+
+  function deleteConvo(id: string) {
+    setConvs((cs) => cs.filter((c) => c.id !== id));
+    setHistSel((s) => { const n = new Set(s); n.delete(id); return n; });
+    if (id === curId) {      // deleted the open conversation — clear it
+      setHistory([]);
+      setComposerText("");
+      setCurId(crypto.randomUUID());
+    }
+  }
+
+  function deleteSelected() {
+    if (!histSel.size) return;
+    const ids = new Set(histSel);
+    setConvs((cs) => cs.filter((c) => !ids.has(c.id)));
+    setHistSel(new Set());
+    if (ids.has(curId)) {
+      setHistory([]);
+      setComposerText("");
+      setCurId(crypto.randomUUID());
+    }
+  }
+
+  function clearAllHistory() {
+    setConvs([]);
+    setHistSel(new Set());
+    setHistory([]);
+    setComposerText("");
+    setCurId(crypto.randomUUID());
     setHistOpen(false);
   }
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -771,31 +804,91 @@ export default function AssistantPage() {
             Chat history
           </span>
           {histOpen && (
-            <div className="card absolute right-0 top-full z-30 mt-2 max-h-72 w-72 overflow-y-auto p-1.5">
-              {convs.every((c) => c.id === curId) && (
-                <div className="px-3 py-5 text-center text-[11px] text-[var(--color-text-dim)]">
-                  No past conversations yet
+            <Modal title="Chat history" icon={<History size={16} className="text-[var(--color-accent)]" />}
+              subtitle="Search, reopen, or clean up past conversations"
+              onClose={() => setHistOpen(false)} wide
+              footer={
+                <div className="flex w-full items-center gap-2">
+                  <span className="text-[11px] text-[var(--color-text-faint)]">
+                    {histSel.size ? `${histSel.size} selected` : `${convs.length} conversation${convs.length === 1 ? "" : "s"}`}
+                  </span>
+                  <span className="flex-1" />
+                  {histSel.size > 0 && (
+                    <button type="button" className="btn btn-danger !px-3 !py-1.5 !text-xs"
+                      onClick={deleteSelected}>
+                      <Trash2 size={12} /> Delete selected
+                    </button>
+                  )}
+                  <button type="button" className="btn btn-ghost !px-3 !py-1.5 !text-xs !text-[var(--color-danger)]"
+                    onClick={clearAllHistory}>
+                    Clear all
+                  </button>
                 </div>
-              )}
-              {convs.filter((c) => c.messages.length).map((c) => (
-                <button key={c.id} type="button" onClick={() => switchConvo(c)}
-                  className={`flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--color-surface-3)] ${
-                    c.id === curId ? "bg-[rgba(139,92,246,0.10)]" : ""}`}>
-                  <span className="truncate text-[12px] font-medium text-[var(--color-text)]">
-                    {c.title}
-                    {c.id === curId && (
-                      <span className="ml-1.5 text-[9px] font-semibold uppercase tracking-wider text-[var(--color-accent)]">current</span>
-                    )}
-                  </span>
-                  <span className="text-[10px] text-[var(--color-text-faint)]">
-                    {c.messages.length} message{c.messages.length === 1 ? "" : "s"} ·{" "}
-                    {new Date(c.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-                    {", "}
-                    {new Date(c.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
-                  </span>
-                </button>
-              ))}
-            </div>
+              }>
+              <div className="relative mb-2.5">
+                <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-faint)]" />
+                <input
+                  autoFocus
+                  value={histQuery}
+                  onChange={(e) => setHistQuery(e.target.value)}
+                  placeholder="Search conversations…"
+                  className="input w-full !pl-9 !py-2 !text-xs" />
+              </div>
+              <div className="max-h-[46vh] space-y-1 overflow-y-auto pr-0.5">
+                {convs
+                  .filter((c) => c.messages.length > 0
+                    && (!histQuery || c.title.toLowerCase().includes(histQuery.toLowerCase())))
+                  .map((c) => (
+                    <div key={c.id}
+                      className={`group flex items-center gap-2 rounded-lg px-2 py-2 transition-colors hover:bg-[var(--color-surface-3)] ${
+                        c.id === curId ? "bg-[rgba(139,92,246,0.08)]" : ""}`}>
+                      <button type="button" title="Select"
+                        onClick={() => setHistSel((s) => {
+                          const n = new Set(s);
+                          if (n.has(c.id)) n.delete(c.id); else n.add(c.id);
+                          return n;
+                        })}
+                        className="shrink-0 text-[var(--color-text-faint)]">
+                        {histSel.has(c.id)
+                          ? <CheckSquare size={15} className="text-[var(--color-accent)]" />
+                          : <Square size={15} />}
+                      </button>
+                      <button type="button" onClick={() => switchConvo(c)}
+                        className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
+                        <span className="truncate text-[12.5px] font-medium text-[var(--color-text)]">
+                          {c.title}
+                          {c.id === curId && (
+                            <span className="ml-1.5 text-[9px] font-semibold uppercase tracking-wider text-[var(--color-accent)]">current</span>
+                          )}
+                        </span>
+                        <span className="text-[10px] text-[var(--color-text-faint)]">
+                          {c.messages.length} message{c.messages.length === 1 ? "" : "s"} ·{" "}
+                          {new Date(c.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                          {", "}
+                          {new Date(c.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                      </button>
+                      <button type="button" title="Delete this conversation"
+                        onClick={() => deleteConvo(c.id)}
+                        className="shrink-0 rounded p-1 text-[var(--color-text-faint)] opacity-0 transition-opacity hover:bg-[rgba(248,113,113,0.15)] hover:text-[var(--color-danger)] group-hover:opacity-100">
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                {convs.every((c) => !c.messages.length) && (
+                  <div className="py-8 text-center text-[11px] text-[var(--color-text-dim)]">
+                    No past conversations yet — chats save automatically
+                  </div>
+                )}
+                {convs.some((c) => c.messages.length) && histQuery && convs
+                  .filter((c) => c.messages.length > 0
+                    && c.title.toLowerCase().includes(histQuery.toLowerCase())).length === 0 && (
+                  <div className="py-8 text-center text-[11px] text-[var(--color-text-dim)]">
+                    Nothing matches that search
+                  </div>
+                )}
+              </div>
+            </Modal>
           )}
         </div>
       </div>
