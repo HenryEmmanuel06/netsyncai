@@ -345,6 +345,19 @@ def test_guess_query_all_the_pdf_files():
     validate_steps(steps)
 
 
+def test_guess_query_all_the_pdf_on_device():
+    from app.ai.planner import _guess_query, resolve_mentions
+    q = _guess_query(
+        "list all the pdf on @uche shared folders that i have viewer or editor access")
+    assert q == "pdf"
+    steps = [PlanStep(tool="search_files", args={})]
+    resolve_mentions(steps, [{"ref": "@uche", "kind": "device",
+                              "device_name": "uche", "access": "editor"}],
+                     "list all the pdf on @uche shared folders")
+    s = steps[0]
+    assert s.args["ext"] == "pdf" and s.args["query"] == ""
+
+
 def test_send_between_schema_and_healing():
     """send_between fills path/dest_path/dest_device from mentions."""
     from app.ai.planner import TOOL_ARG_SCHEMAS, resolve_mentions, validate_steps

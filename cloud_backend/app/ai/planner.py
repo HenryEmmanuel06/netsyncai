@@ -270,6 +270,13 @@ def _guess_query(prompt: str) -> str | None:
             r"(?:all(?:\s+the)?|every|each|list(?:\s+of)?|show(?:\s+me)?)"
             r"\s+(\w[\w.-]*?)\s+files?", prompt, re.I)
     if not m:
+        # "all the pdf on @uche", "the jpg inside @Downloads" — term
+        # followed by a location/device preposition
+        m = re.search(
+            r"(?:all(?:\s+the)?|every|each|any|my|the|those|these|list(?:\s+of)?)\s+"
+            r"(\w[\w.-]*?)\s*(?:files?)?\s*"
+            r"(?:on|in|inside|within|under|from|shared|that|with)\b", prompt, re.I)
+    if not m:
         return None
     q = re.sub(r"\s*(files?|folders?|documents?)\s*$", "", m.group(1).strip())
     return q or None
