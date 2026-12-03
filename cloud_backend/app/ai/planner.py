@@ -29,6 +29,7 @@ GEMINI_URL = (
 # ops that touch data — require the caller to confirm the plan first
 DESTRUCTIVE_TOOLS = {
     "delete_file", "rename_file", "move_file", "send_file",
+    "send_between",
     "stop_sync", "pause_sync",
 }
 
@@ -42,6 +43,7 @@ TOOL_ARG_SCHEMAS: dict[str, dict[str, Any]] = {
     "delete_file": {"path": str},
     "create_folder": {"path": str},
     "convert_document": {"path": str, "to": str},
+    "send_between": {"path": str, "dest_device": str, "dest_path": str},
     "start_sync": {"session_id": str, "root": str, "peer_device_id": str},
     "pause_sync": {"session_id": str},
     "resume_sync": {"session_id": str},
@@ -59,6 +61,7 @@ REQUIRED_ARGS: dict[str, set] = {
     "delete_file": {"path"},
     "create_folder": {"path"},
     "convert_document": {"path", "to"},
+    "send_between": {"path", "dest_device", "dest_path"},
     "start_sync": {"session_id", "root", "peer_device_id"},
     "pause_sync": {"session_id"},
     "resume_sync": {"session_id"},
@@ -101,6 +104,11 @@ Available tools and required args:
 - convert_document {path, to} — convert a file to another format
   (pdf/docx/png/jpg/webp/txt…) right on the agent's PC; its result has
   "out_path"
+- send_between {path, dest_device, dest_path} — copy a file from this
+  device to ANOTHER computer: step.device is the SOURCE pc,
+  dest_device the target pc's name, dest_path the folder/file path on
+  it ("send @x.png to @uche @Videos"). NEVER try copy_file across
+  devices — it is same-machine only.
 - start_sync {session_id, root, peer_device_id}
 - pause_sync / resume_sync / stop_sync {session_id}
 - get_device_status {} — sync/session status on a device
@@ -282,6 +290,21 @@ def resolve_mentions(
                 name = s.args["src"].replace("/", "\\").rstrip("\\").split("\\")[-1]
                 s.args["dst"] = d["path"].rstrip("\\/") + "\\" + name
                 used = used or d
+        elif s.tool == "send_between":
+            if "path" not in s.args and f:
+                s.args["path"], used = f["path"], f
+            if "dest_path" not in s.args and d:
+                s.args["dest_path"] = d["path"]
+                # keep 'used' as the file mention — the step's device is
+                # the SOURCE, not the destination
+                used = used or d
+            if "dest_device" not in s.args:
+                m = d or next(
+                    (m for m in mentions
+                     if m.get("kind") == "device" and m.get("device_name")),
+                    None)
+                if m:
+                    s.args["dest_device"] = m["device_name"]
         if not s.device:
             m = used or (mentions[0] if len(mentions) == 1 else None)
             if m and m.get("device_name"):

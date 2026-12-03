@@ -187,6 +187,7 @@ PERM_MANAGE_SHARING = 1024
 # emit. Agents must reject anything not in this set.
 TOOL_NAMES: frozenset[str] = frozenset({
     "search_files", "browse_folder", "download_file", "send_file",
+    "send_between",  # backend-orchestrated: never dispatched raw to agents
     "rename_file", "move_file", "copy_file", "delete_file", "create_folder",
     "convert_document", "start_sync", "pause_sync", "resume_sync",
     "stop_sync", "get_device_status", "get_transfer_status",

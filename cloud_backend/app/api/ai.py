@@ -63,6 +63,7 @@ STEP_PATH_PERMS: dict[str, dict[str, int]] = {
     "delete_file": {"path": PERM_DELETE},
     "create_folder": {"path": PERM_CREATE_FOLDER},
     "convert_document": {"path": PERM_UPLOAD},   # writes the output next to the source
+    "send_between": {"path": PERM_DOWNLOAD},     # source read; dest checked separately
     "start_sync": {"root": PERM_START_SYNC},
 }
 SYNC_CONTROL = {"start_sync", "pause_sync", "resume_sync", "stop_sync"}
@@ -141,6 +142,32 @@ async def _check_step_permissions(
         return ("you don't have access to that path — it isn't inside a "
                 "folder shared with you"), roots
     return None, roots
+
+
+async def _relay_file(src_id: str, dst_id: str, args: dict) -> dict:
+    """Device→device copy: the source streams download_file chunks through
+    the relay (meta.dest_device) while send_file on the target writes them.
+    Chunks never sit in backend memory — pure forwarding."""
+    tid = str(uuid.uuid4())
+    name = args["path"].replace("\\", "/").rstrip("/").split("/")[-1]
+    transfers.register(tid)
+    recv = asyncio.create_task(dispatch(
+        dst_id, "send_file",
+        {"path": args["dest_path"], "transfer_id": tid, "name": name},
+        timeout=TRANSFER_TIMEOUT))
+    send = asyncio.create_task(dispatch(
+        src_id, "download_file",
+        {"path": args["path"], "transfer_id": tid, "dest_device": dst_id},
+        timeout=TRANSFER_TIMEOUT))
+    try:
+        _src_res, dst_res = await asyncio.gather(send, recv)
+    finally:
+        for t in (send, recv):
+            if not t.done():
+                t.cancel()
+        transfers.unregister(tid)
+    return {"bytes": dst_res.get("size"), "written_to": dst_res.get("written"),
+            "sha256": dst_res.get("sha256")}
 
 
 def _evict_downloads() -> None:
@@ -329,7 +356,25 @@ async def run_task(
                 stop = True
                 break
             try:
-                if step.tool == "download_file":
+                if step.tool == "send_between":
+                    dst_id, dn = _match_device(
+                        by_name, step.args.get("dest_device", ""))
+                    if dst_id is None:
+                        raise CommandFailed(
+                            f"destination '{step.args.get('dest_device')}' "
+                            + ("matches multiple devices" if dn else "not found"))
+                    if dst_id in colleague_ids:
+                        bits = await store.effective_permissions(
+                            auth.user_id, dst_id, step.args["dest_path"])
+                        if not (bits & PERM_UPLOAD):
+                            raise CommandFailed(
+                                "you don't have editor access to the "
+                                "destination folder" if bits else
+                                "the destination isn't inside a folder "
+                                "shared with you")
+                    entry.result = await _relay_file(
+                        device_id, dst_id, step.args)
+                elif step.tool == "download_file":
                     # like the REST download: a transfer_id + queue ride
                     # along, but the bytes land in a one-shot chat link
                     # instead of an HTTP stream

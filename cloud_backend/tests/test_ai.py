@@ -289,6 +289,26 @@ def test_convert_document_in_schema():
     validate_steps(steps)
 
 
+def test_send_between_schema_and_healing():
+    """send_between fills path/dest_path/dest_device from mentions."""
+    from app.ai.planner import TOOL_ARG_SCHEMAS, resolve_mentions, validate_steps
+    assert TOOL_ARG_SCHEMAS["send_between"] == {
+        "path": str, "dest_device": str, "dest_path": str}
+    steps = [PlanStep(tool="send_between", args={})]
+    resolve_mentions(steps, [
+        {"ref": "@logo.png", "kind": "file", "path": r"G:\V\logo.png",
+         "device_name": "uche"},
+        {"ref": "@Desktop", "kind": "folder", "path": r"C:\U\Desktop",
+         "device_name": "henry (2)"},
+    ])
+    s = steps[0]
+    assert s.args["path"] == r"G:\V\logo.png"
+    assert s.args["dest_path"] == r"C:\U\Desktop"
+    assert s.args["dest_device"] == "henry (2)"
+    assert s.device == "uche"          # source device from the file mention
+    validate_steps(steps)
+
+
 def test_match_device_prefix_and_ambiguity():
     from app.api.ai import _match_device
     names = {"henry (2)": "a", "work pc": "b"}
