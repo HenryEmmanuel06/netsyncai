@@ -35,7 +35,7 @@ DESTRUCTIVE_TOOLS = {
 
 TOOL_ARG_SCHEMAS: dict[str, dict[str, Any]] = {
     "browse_folder": {"path": str},
-    "search_files": {"query": str, "ext": str, "limit": int},
+    "search_files": {"query": str, "ext": str, "limit": int, "path": str},
     "download_file": {"path": str},
     "rename_file": {"path": str, "new_name": str},
     "move_file": {"src": str, "dst": str},
@@ -94,7 +94,8 @@ Convert the user's request into a JSON plan of tool calls.
 
 Available tools and required args:
 - browse_folder {path} — list a directory on a device
-- search_files {query, ext?, limit?} — search the device's file index
+- search_files {query, ext?, limit?, path?} — search the device's file
+  index; path scopes the results to that folder
 - download_file {path} — fetch a file
 - rename_file {path, new_name}
 - move_file {src, dst}

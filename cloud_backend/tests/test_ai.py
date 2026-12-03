@@ -289,6 +289,13 @@ def test_convert_document_in_schema():
     validate_steps(steps)
 
 
+def test_search_files_accepts_path_scope():
+    """'pdf files inside @Desktop' — folder mention scopes the search."""
+    steps = [PlanStep(tool="search_files",
+                      args={"query": "pdf", "path": r"C:\U\Desktop"})]
+    validate_steps(steps)
+
+
 def test_send_between_schema_and_healing():
     """send_between fills path/dest_path/dest_device from mentions."""
     from app.ai.planner import TOOL_ARG_SCHEMAS, resolve_mentions, validate_steps

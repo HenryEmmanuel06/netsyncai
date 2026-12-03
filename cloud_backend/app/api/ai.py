@@ -387,10 +387,19 @@ async def run_task(
                     entry.result = await _collect_chat_download(
                         queue, task, tid, auth.user_id)
                 else:
+                    # path on search_files is a result-scope filter — the
+                    # agent searches its whole index; we trim here
+                    args = dict(step.args)
+                    scope = (args.pop("path", None)
+                             if step.tool == "search_files" else None)
                     entry.result = await dispatch(
-                        device_id, step.tool, step.args, timeout=60)
+                        device_id, step.tool, args, timeout=60)
                     entry.result = _scope_to_grants(
                         entry.result, step.tool, roots)
+                    if scope and isinstance(entry.result, dict):
+                        entry.result["results"] = [
+                            r for r in entry.result.get("results", [])
+                            if _under(r.get("path", ""), scope)]
                 entry.ok = True
             except DeviceOffline:
                 entry.ok, entry.error = False, "device is offline"
