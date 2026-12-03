@@ -33,7 +33,9 @@ export async function apiFetch<T>(
   let res: Response;
   try {
     res = await rawFetch(base, path, accessToken, init);
-  } catch {
+  } catch (e) {
+    // caller aborted (Stop button) — not a connectivity problem
+    if ((e as Error).name === "AbortError") throw e;
     // network-level failure on the primary → switch to the failover backend
     if (API_URL_BACKUP && base === API_URL) {
       try {

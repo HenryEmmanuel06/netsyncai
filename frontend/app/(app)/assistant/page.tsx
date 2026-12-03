@@ -84,6 +84,8 @@ export default function AssistantPage() {
   const itemsLoadedAt = useRef(0);
   const chipMap = useRef(new Map<string, MentionItem>());
   const midSeq = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const [running, setRunning] = useState(false);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -401,6 +403,7 @@ export default function AssistantPage() {
     return apiFetch<TaskResult>("/api/v1/ai/task", token!, {
       method: "POST",
       body: JSON.stringify({ prompt: p, confirm, mentions: ms }),
+      signal: abortRef.current?.signal,
     });
   }
 
@@ -410,8 +413,13 @@ export default function AssistantPage() {
       .map(({ label: _l, hint: _h, status: _s, isDir: _d, ...m }) => m);
   }
 
+  function stopRun() {
+    abortRef.current?.abort();
+  }
+
   async function submit(e?: React.FormEvent, confirm = false) {
     e?.preventDefault();
+    if (running) return;
     // an open "@frag" at send time is a filter, not content — drop it,
     // then serialize the composer (chips already interleave their refs)
     dropMention();
@@ -426,6 +434,9 @@ export default function AssistantPage() {
     setMention(null);
     setFileItems([]);
     setHistory((h) => [...h, { prompt: p, ms, pending: true }]);
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setRunning(true);
     try {
       const result = await run(p, confirm, ms);
       setHistory((h) =>
@@ -433,13 +444,18 @@ export default function AssistantPage() {
       );
       autoDownload(result);
     } catch (err) {
+      const stopped = ctrl.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError");
       setHistory((h) =>
         h.map((m) =>
           m.prompt === p && m.pending
-            ? { prompt: p, error: err instanceof Error ? err.message : "failed" }
+            ? { prompt: p, error: stopped ? "stopped" : err instanceof Error ? err.message : "failed" }
             : m
         )
       );
+    } finally {
+      setRunning(false);
+      abortRef.current = null;
     }
   }
 
@@ -471,13 +487,21 @@ export default function AssistantPage() {
   async function confirmStep(msg: Message) {
     const ms = msg.ms ?? liveMentions(msg.prompt);
     setHistory((h) => h.map((m) => (m === msg ? { ...msg, pending: true } : m)));
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setRunning(true);
     try {
       const result = await run(msg.prompt, true, ms);
       setHistory((h) => h.map((m) => (m === msg ? { ...msg, result, pending: false } : m)));
       autoDownload(result);
     } catch (err) {
+      const stopped = ctrl.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError");
       setHistory((h) => h.map((m) => (m === msg ? { ...msg, pending: false,
-        error: err instanceof Error ? err.message : "failed" } : m)));
+        error: stopped ? "stopped" : err instanceof Error ? err.message : "failed" } : m)));
+    } finally {
+      setRunning(false);
+      abortRef.current = null;
     }
   }
 
@@ -659,10 +683,17 @@ export default function AssistantPage() {
               onPaste={onEditorPaste}
               onBlur={() => setTimeout(dropMention, 150)}
               className="ai-composer flex-1 text-sm outline-none" />
-            <button type="submit" className="btn btn-primary ml-auto shrink-0 !px-3 !py-2" aria-label="Send"
-              disabled={!prompt.trim()}>
-              <SendHorizontal size={16} />
-            </button>
+            {running ? (
+              <button type="button" onClick={stopRun} title="Stop generating"
+                className="ml-auto flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg bg-[rgba(248,113,113,0.15)] text-[var(--color-danger)] transition-colors hover:bg-[rgba(248,113,113,0.25)]">
+                <Square size={13} />
+              </button>
+            ) : (
+              <button type="submit" className="btn btn-primary ml-auto shrink-0 !px-3 !py-2" aria-label="Send"
+                disabled={!prompt.trim()}>
+                <SendHorizontal size={16} />
+              </button>
+            )}
           </div>
         </div>
         <p className="mt-2 text-center text-[11px] text-[var(--color-text-dim)]">
