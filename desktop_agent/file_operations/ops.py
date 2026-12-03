@@ -17,6 +17,7 @@ import platform
 import shutil
 import sqlite3
 import tempfile
+import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,6 +38,53 @@ WRITE_OPS = {
 
 CHUNK = 64 * 1024
 PARTIAL_DIR = ".netsync-partial"
+
+
+def _hide_win(path: Path) -> None:
+    """Mark a dir hidden on Windows — dot-folders aren't hidden there,
+    so the staging dir would otherwise sit visible in Explorer."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetFileAttributesW(str(path), 0x02)
+        except Exception:
+            pass
+
+
+def sweep_partials(roots: list, stale_after_s: float = 6 * 3600) -> int:
+    """Drop .netsync-partial leftovers under shared roots — empty dirs
+    and .part files older than the cutoff are dead state from crashed
+    transfers. Returns the number of entries removed."""
+    removed = 0
+    now = time.time()
+    for root in roots:
+        try:
+            walk = os.walk(root)
+        except OSError:
+            continue
+        for dirpath, dirnames, _ in walk:
+            for d in list(dirnames):
+                if d != PARTIAL_DIR:
+                    continue
+                p = Path(dirpath) / d
+                _hide_win(p)
+                try:
+                    for f in p.iterdir():
+                        try:
+                            if f.suffix == ".part" and f.is_file() and \
+                                    now - f.stat().st_mtime > stale_after_s:
+                                f.unlink()
+                                removed += 1
+                        except OSError:
+                            continue
+                except OSError:
+                    continue
+                try:
+                    p.rmdir()
+                    removed += 1
+                except OSError:
+                    pass  # a live transfer still needs it
+    return removed
 
 
 class OpDenied(Exception):
@@ -355,6 +403,7 @@ async def op_send_file(ctx: AgentContext, args: dict) -> dict:
 
     tmp_dir = dest.parent / PARTIAL_DIR
     tmp_dir.mkdir(exist_ok=True)
+    _hide_win(tmp_dir)
     tmp = tmp_dir / f"{transfer_id}.part"
 
     h = hashlib.sha256()
@@ -375,11 +424,19 @@ async def op_send_file(ctx: AgentContext, args: dict) -> dict:
     except Exception:
         tmp.unlink(missing_ok=True)
         ctx.note_transfer(state, ok=False)
+        try:
+            tmp_dir.rmdir()   # empty staging dir served its turn
+        except OSError:
+            pass
         raise
 
     if h.hexdigest() != received_end["sha256"]:
         tmp.unlink(missing_ok=True)
         ctx.note_transfer(state, ok=False)
+        try:
+            tmp_dir.rmdir()
+        except OSError:
+            pass
         raise OpDenied("sha256 mismatch — transfer corrupted")
 
     # collision handling: don't silently overwrite — unless the caller
@@ -394,6 +451,12 @@ async def op_send_file(ctx: AgentContext, args: dict) -> dict:
             n += 1
         os.replace(tmp, final)
     ctx.note_transfer(state, ok=True)
+    try:
+        # another in-flight transfer to the same folder may still need
+        # it — rmdir only succeeds when it's actually empty
+        tmp_dir.rmdir()
+    except OSError:
+        pass
     return {"written": str(final), "size": final.stat().st_size, "sha256": h.hexdigest()}
 
 
