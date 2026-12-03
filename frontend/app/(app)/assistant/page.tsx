@@ -707,7 +707,7 @@ export default function AssistantPage() {
                   const outcome = res && (
                     res.written_to || res.out_path || res.moved || res.renamed
                     || res.copied || res.deleted || res.created);
-                  const listing = (res?.results ?? res?.entries ?? []).slice(0, 8);
+                  const listing = (res?.results ?? res?.entries ?? []).slice(0, 50);
                   const moreCount = (res?.results ?? res?.entries ?? []).length - listing.length;
                   const devId = s.device
                     ? devIdByName.current[s.device.toLowerCase()]
@@ -734,7 +734,7 @@ export default function AssistantPage() {
                         </div>
                       )}
                       {listing.length > 0 && (
-                        <div className="mt-1.5 space-y-px overflow-hidden rounded-lg border border-[var(--color-border)] bg-[rgba(0,0,0,0.22)] py-1">
+                        <div className="mt-1.5 max-h-60 space-y-px overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[rgba(0,0,0,0.22)] py-1">
                           {listing.map((r, k) => (
                             <ResultRow key={k} row={r} devId={devId} canWrite={canWrite}
                               onChanged={(kind, row, name) => {
