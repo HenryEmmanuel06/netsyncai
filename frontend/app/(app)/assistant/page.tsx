@@ -18,6 +18,7 @@ interface Message {
 
 interface MentionItem {
   ref: string;                 // "@uche" as inserted into the prompt
+  at?: number;                 // prompt position of the @ that created it
   kind: "device" | "folder" | "file";
   label: string;
   hint: string;
@@ -204,8 +205,10 @@ export default function AssistantPage() {
     Number(b.label.toLowerCase().startsWith(frag)) -
     Number(a.label.toLowerCase().startsWith(frag))
   );
-  const devices = localItems.filter((i) => i.kind === "device").slice(0, 4);
-  const folders = localItems.filter((i) => i.kind === "folder").slice(0, 4);
+  // no cap on devices/folders — a colleague's PCs and shared folders all
+  // belong in the list (the panel scrolls); only files stay capped
+  const devices = localItems.filter((i) => i.kind === "device");
+  const folders = localItems.filter((i) => i.kind === "folder");
   const items = [...devices, ...folders, ...fileItems];
   const open = mention !== null && (items.length > 0 || fileBusy);
 
@@ -213,7 +216,7 @@ export default function AssistantPage() {
     const has = mentions.some((m) => m.ref === item.ref && m.path === item.path);
     setMentions(has
       ? mentions.filter((m) => !(m.ref === item.ref && m.path === item.path))
-      : [...mentions, item]);
+      : [...mentions, { ...item, at: mention?.start }]);
   }
 
   /** A pick becomes a chip in the input — the "@frag" text is removed
@@ -223,7 +226,8 @@ export default function AssistantPage() {
     const caret = el?.selectionStart ?? prompt.length;
     const next = prompt.slice(0, mention!.start) + prompt.slice(caret);
     setPrompt(next);
-    setMentions((ms) => [...ms.filter((m) => !(m.ref === item.ref && m.path === item.path)), item]);
+    setMentions((ms) => [...ms.filter((m) => !(m.ref === item.ref && m.path === item.path)),
+                        { ...item, at: mention!.start }]);
     setMention(null);
     setFileItems([]);
     requestAnimationFrame(() => {
@@ -271,17 +275,24 @@ export default function AssistantPage() {
   function liveMentions(_p: string): MentionPayload[] {
     // chips are the source of truth — all of them go with the request
     return mentions
-      .map(({ label: _l, hint: _h, status: _s, isDir: _d, ...m }) => m);
+      .map(({ label: _l, hint: _h, status: _s, isDir: _d, at: _a, ...m }) => m);
   }
 
   async function submit(e: React.FormEvent, confirm = false) {
     e.preventDefault();
     // (Enter-with-open-panel picks instead — onKeyDown preventDefaults it,
     // so reaching here always means "send")
-    // strip stray "@" left over from mid-mention typing, then append the
-    // chip refs so the planner sees them in the text too
-    const refs = mentions.map((m) => m.ref).join(" ");
-    const p = `${prompt.replace(/@(?=[\s,.;:!?]|$)/g, " ").replace(/\s+/g, " ").trim()} ${refs}`.trim();
+    // splice each chip's ref back at the spot its @ was typed, so the
+    // assembled prompt keeps the user's word order — descending anchors
+    // keep earlier positions valid while we insert
+    let p = prompt;
+    for (const m of [...mentions].sort((a, b) => (b.at ?? 0) - (a.at ?? 0))) {
+      const at = Math.min(m.at ?? p.length, p.length);
+      const pre = p.slice(0, at), post = p.slice(at);
+      p = `${pre}${pre && !pre.endsWith(" ") ? " " : ""}${m.ref} ${post}`;
+    }
+    // strip stray "@" left over from mid-mention typing
+    p = p.replace(/@(?=[\s,.;:!?]|$)/g, " ").replace(/\s+/g, " ").trim();
     if (!p || !token) return;
     const ms = liveMentions(p);
     setPrompt("");
