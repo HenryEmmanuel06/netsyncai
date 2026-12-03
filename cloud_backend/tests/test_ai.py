@@ -9,6 +9,7 @@ from app.ai.planner import (
     needs_confirmation,
     validate_steps,
 )
+from tests.conftest import OTHER_USER
 
 # ── validation ───────────────────────────────────────────────────────────────
 
@@ -68,7 +69,7 @@ async def test_task_without_key_422(client, auth_headers, monkeypatch):
 async def test_destructive_plan_needs_confirm(client, auth_headers, monkeypatch):
     from app.ai.planner import Plan, PlanStep
 
-    async def fake_plan(prompt, devices):
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
         return Plan(steps=[
             PlanStep(device="PC", tool="delete_file", args={"path": "C:\\x"})
         ], summary="delete it")
@@ -93,7 +94,7 @@ async def test_destructive_plan_needs_confirm(client, auth_headers, monkeypatch)
 async def test_readonly_plan_executes_immediately(client, auth_headers, monkeypatch):
     from app.ai.planner import Plan, PlanStep
 
-    async def fake_plan(prompt, devices):
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
         return Plan(steps=[
             PlanStep(device="PC", tool="browse_folder", args={"path": ""})
         ])
@@ -105,3 +106,124 @@ async def test_readonly_plan_executes_immediately(client, auth_headers, monkeypa
                           json={"prompt": "list my roots"}, headers=auth_headers)
     assert r.json()["needs_confirmation"] is False
     assert r.json()["steps"][0]["ok"] is False  # offline, but executed
+
+
+# ── colleague-device permissions ─────────────────────────────────────────────
+
+async def _share_to_other(client, auth_headers, bits):
+    """Owner registers PC + shares C:\\shared\\docs, grants OTHER_USER `bits`."""
+    r = await client.post("/api/v1/devices", json={"name": "PC"},
+                          headers=auth_headers)
+    dev = r.json()
+    r = await client.post("/api/v1/sharing", headers=auth_headers, json={
+        "device_id": dev["id"], "root_path": r"C:\shared\docs",
+        "label": "Docs"})
+    folder_id = r.json()["id"]
+    await client.post(f"/api/v1/sharing/{folder_id}/grants",
+                      headers=auth_headers,
+                      json={"subject": OTHER_USER, "permissions": bits})
+    return dev["id"]
+
+
+@pytest.mark.asyncio
+async def test_viewer_gets_clear_editor_denial(
+    client, auth_headers, other_auth_headers, monkeypatch
+):
+    """AI steps on a colleague's device honor grant bits — a viewer told
+    to rename gets a plain-language refusal, not an opaque failure."""
+    await _share_to_other(client, auth_headers, bits=3)  # viewer
+
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
+        return Plan(steps=[PlanStep(
+            device="PC", tool="rename_file",
+            args={"path": r"C:\shared\docs\a.txt", "new_name": "b.txt"})])
+
+    monkeypatch.setattr("app.api.ai.generate_plan", fake_plan)
+    r = await client.post("/api/v1/ai/task",
+                          json={"prompt": "rename @a.txt in @Docs", "confirm": True,
+                                "mentions": [
+                                    {"ref": "@a.txt", "kind": "file",
+                                     "device_name": "PC",
+                                     "path": r"C:\shared\docs\a.txt",
+                                     "access": "viewer"},
+                                    {"ref": "@Docs", "kind": "folder",
+                                     "device_name": "PC",
+                                     "path": r"C:\shared\docs",
+                                     "access": "viewer"},
+                                ]},
+                          headers=other_auth_headers)
+    step = r.json()["steps"][0]
+    assert step["ok"] is False
+    assert "don't have editor access" in step["error"]
+    assert "viewer" in step["error"]
+
+
+@pytest.mark.asyncio
+async def test_step_outside_shared_root_denied(
+    client, auth_headers, other_auth_headers, monkeypatch
+):
+    """A path outside every granted root must not reach the agent at all."""
+    await _share_to_other(client, auth_headers, bits=3)
+
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
+        return Plan(steps=[PlanStep(
+            device="PC", tool="download_file",
+            args={"path": r"C:\elsewhere\secret.txt"})])
+
+    monkeypatch.setattr("app.api.ai.generate_plan", fake_plan)
+    r = await client.post("/api/v1/ai/task",
+                          json={"prompt": "get secret"},
+                          headers=other_auth_headers)
+    step = r.json()["steps"][0]
+    assert step["ok"] is False
+    assert "don't have access" in step["error"]
+
+
+@pytest.mark.asyncio
+async def test_step_inside_shared_root_reaches_dispatch(
+    client, auth_headers, other_auth_headers, monkeypatch
+):
+    """A permitted path passes the check — then fails only because the
+    test device is offline (dispatch attempted, not denied)."""
+    await _share_to_other(client, auth_headers, bits=3)
+
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
+        return Plan(steps=[PlanStep(
+            device="PC", tool="download_file",
+            args={"path": r"C:\shared\docs\a.txt"})])
+
+    monkeypatch.setattr("app.api.ai.generate_plan", fake_plan)
+    r = await client.post("/api/v1/ai/task",
+                          json={"prompt": "get a"}, headers=other_auth_headers)
+    step = r.json()["steps"][0]
+    assert step["ok"] is False
+    assert "access" not in (step["error"] or "")
+
+
+@pytest.mark.asyncio
+async def test_sync_control_denied_on_colleague_device(
+    client, auth_headers, other_auth_headers, monkeypatch
+):
+    await _share_to_other(client, auth_headers, bits=1023)  # even managers
+
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
+        return Plan(steps=[PlanStep(
+            device="PC", tool="stop_sync", args={"session_id": "s1"})])
+
+    monkeypatch.setattr("app.api.ai.generate_plan", fake_plan)
+    r = await client.post("/api/v1/ai/task",
+                          json={"prompt": "stop sync", "confirm": True},
+                          headers=other_auth_headers)
+    step = r.json()["steps"][0]
+    assert step["ok"] is False
+    assert "only available on your own computers" in step["error"]
+
+
+def test_scope_to_grants_filters_results():
+    from app.api.ai import _scope_to_grants
+    roots = [{"root_path": r"C:\shared\docs"}]
+    out = _scope_to_grants({"results": [
+        {"path": r"C:\shared\docs\a.txt"},
+        {"path": r"C:\private\b.txt"},
+    ]}, "search_files", roots)
+    assert [r["path"] for r in out["results"]] == [r"C:\shared\docs\a.txt"]

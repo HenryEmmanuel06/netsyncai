@@ -101,6 +101,14 @@ Available tools and required args:
 
 Rules:
 - "device" is the target device NAME; it will be resolved to an id.
+- The user can point at things with @name — the "Mentions" section lists
+  what each @ref actually is (device name, absolute path, and the caller's
+  access: owner / viewer / editor / manager). Use those exact names and
+  paths in steps; never re-guess them.
+- If a request needs write access but the target's access is "viewer",
+  do NOT plan the write step — return a plan with no steps and a summary
+  telling the user they don't have editor access to that folder and
+  should ask its owner to upgrade them.
 - If the request is ambiguous, produce a single get_device_status or
   browse_folder step to gather info rather than guessing destructive ops.
 - Never invent absolute paths the user didn't give; prefer search_files
@@ -124,20 +132,47 @@ class PlanError(Exception):
     pass
 
 
-async def generate_plan(prompt: str, device_names: list[str]) -> Plan:
+def _mention_line(m: dict) -> str:
+    """'@Videos → folder "C:\\…\\Videos" on "uche" (access: viewer)'."""
+    what = m.get("kind", "device")
+    if what == "device":
+        line = f'{m["ref"]} → computer "{m.get("device_name", m["ref"])}"'
+    else:
+        bits = [f'{m["ref"]} → {what}']
+        if m.get("path"):
+            bits.append(f'"{m["path"]}"')
+        if m.get("device_name"):
+            bits.append(f'on "{m["device_name"]}"')
+        line = " ".join(bits)
+    if m.get("access"):
+        line += f" (access: {m['access']})"
+    return line
+
+
+async def generate_plan(
+    prompt: str,
+    device_names: list[str],
+    colleague_names: list[str] | None = None,
+    mentions: list[dict] | None = None,
+) -> Plan:
     """Call Gemini; returns a validated Plan or raises PlanError."""
     if not settings.gemini_api_key:
         raise PlanError("GEMINI_API_KEY not configured on the backend")
+
+    ctx = [f"User's own devices: {', '.join(device_names) or 'none'}"]
+    if colleague_names:
+        ctx.append(f"Devices shared with the user: {', '.join(colleague_names)}")
+    if mentions:
+        ctx.append("Mentions (resolved @-references):")
+        ctx += [f"  {_mention_line(m)}" for m in mentions]
+    ctx.append(f"Request: {prompt}")
 
     url = GEMINI_URL.format(
         model=settings.gemini_model, key=settings.gemini_api_key
     )
     body = {
         "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-        "contents": [{"parts": [{"text": (
-            f"User devices: {', '.join(device_names) or 'none'}\n\n"
-            f"Request: {prompt}"
-        )}]}],
+        "contents": [{"parts": [{"text": "\n".join(ctx)}]}],
         "generationConfig": {
             "response_mime_type": "application/json",
             "response_schema": PLAN_SCHEMA,
@@ -148,6 +183,11 @@ async def generate_plan(prompt: str, device_names: list[str]) -> Plan:
             r = await client.post(url, json=body)
             r.raise_for_status()
             data = r.json()
+    except httpx.HTTPStatusError as exc:
+        hint = (" — check GEMINI_API_KEY: it must be an AI Studio key "
+                "starting with 'AIza' (aistudio.google.com/apikey), not an "
+                "OAuth token") if exc.response.status_code in (400, 403, 404) else ""
+        raise PlanError(f"gemini request failed: {exc}{hint}") from exc
     except httpx.HTTPError as exc:
         raise PlanError(f"gemini request failed: {exc}") from exc
 

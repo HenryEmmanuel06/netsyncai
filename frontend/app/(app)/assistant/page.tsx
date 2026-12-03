@@ -1,17 +1,30 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bot, Check, FolderSearch, FolderSync, Monitor, Send, SendHorizontal, ShieldAlert, X } from "lucide-react";
+import { Bot, Check, Folder, FolderSearch, FolderSync, Monitor, Send, SendHorizontal, ShieldAlert, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
-import { Spinner } from "@/components/ui";
-import type { TaskResult } from "@/types";
+import { FileIcon, Spinner, StatusDot } from "@/components/ui";
+import type { Device, SharedFolder, TaskResult } from "@/types";
 
 interface Message {
   prompt: string;
   result?: TaskResult;
   error?: string;
   pending?: boolean;
+}
+
+interface MentionItem {
+  ref: string;                 // "@uche" as inserted into the prompt
+  kind: "device" | "folder" | "file";
+  label: string;
+  hint: string;
+  device_id?: string;
+  device_name?: string;
+  path?: string;
+  access?: string;
+  status?: string;
+  isDir?: boolean;
 }
 
 const SUGGESTIONS = [
@@ -25,32 +38,223 @@ const SUGGESTIONS = [
     prompt: "Show the status of my devices" },
 ];
 
+function roleOf(bits?: number): string {
+  const b = bits ?? 0;
+  if (b & 256) return "manager";
+  if (b & 252) return "editor";
+  return "viewer";
+}
+
+/** Word being typed right before the caret — if it starts with @ the
+ * user is mid-mention and gets suggestions. */
+function activeMention(value: string, caret: number) {
+  const m = value.slice(0, caret).match(/@([^\s@]*)$/);
+  return m ? { frag: m[1], start: caret - m[0].length } : null;
+}
+
+interface MentionPayload {
+  ref: string;
+  kind: string;
+  device_id?: string;
+  device_name?: string;
+  path?: string;
+  access?: string;
+}
+
+interface SearchAllResult {
+  devices: {
+    device_id: string;
+    device_name: string;
+    status: string;
+    results: { name: string; path?: string; is_dir?: boolean }[];
+  }[];
+}
+
 export default function AssistantPage() {
   const { token } = useAuth();
   const [prompt, setPrompt] = useState("");
   const [history, setHistory] = useState<Message[]>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // @-mention state
+  const [mention, setMention] = useState<{ frag: string; start: number } | null>(null);
+  const [sel, setSel] = useState(0);
+  const [mentions, setMentions] = useState<MentionItem[]>([]);
+  const [baseItems, setBaseItems] = useState<MentionItem[] | null>(null);
+  const [fileItems, setFileItems] = useState<MentionItem[]>([]);
+  const [fileBusy, setFileBusy] = useState(false);
+  const devRole = useRef<Record<string, string>>({});
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [history]);
 
-  async function run(p: string, confirm: boolean) {
+  async function ensureItems() {
+    if (baseItems || !token) return;
+    try {
+      const [devices, shares] = await Promise.all([
+        apiFetch<Device[]>("/api/v1/devices", token),
+        apiFetch<{ owned: SharedFolder[]; granted: SharedFolder[] }>("/api/v1/sharing", token),
+      ]);
+      const items: MentionItem[] = [];
+      const ownIds = new Set(devices.map((d) => d.id));
+      for (const d of devices) {
+        items.push({
+          ref: `@${d.name}`, kind: "device", label: d.name,
+          hint: `your computer`, device_id: d.id, device_name: d.name,
+          access: "owner", status: d.status,
+        });
+        devRole.current[d.id] = "owner";
+      }
+      const seen = new Set(ownIds);
+      for (const s of shares.granted) {
+        const role = roleOf(s.permissions);
+        const cur = devRole.current[s.device_id];
+        devRole.current[s.device_id] =
+          role === "manager" || cur === "manager" ? "manager"
+          : role === "editor" || cur === "editor" ? "editor" : "viewer";
+        if (!seen.has(s.device_id)) {
+          seen.add(s.device_id);
+          items.push({
+            ref: `@${s.device_name}`, kind: "device", label: s.device_name,
+            hint: s.owner_email ? `${s.owner_email}'s computer` : "colleague's computer",
+            device_id: s.device_id, device_name: s.device_name,
+            access: role, status: s.device_online ? "online" : "offline",
+          });
+        }
+      }
+      const base = (p: string) => p.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || p;
+      for (const s of shares.owned) {
+        const label = s.label || base(s.root_path);
+        items.push({
+          ref: `@${label}`, kind: "folder", label,
+          hint: `folder on ${s.device_name} · yours`,
+          device_id: s.device_id, device_name: s.device_name,
+          path: s.root_path, access: "owner",
+        });
+      }
+      for (const s of shares.granted) {
+        const label = s.label || base(s.root_path);
+        items.push({
+          ref: `@${label}`, kind: "folder", label,
+          hint: `folder on ${s.device_name} · ${roleOf(s.permissions)}`,
+          device_id: s.device_id, device_name: s.device_name,
+          path: s.root_path, access: roleOf(s.permissions),
+        });
+      }
+      setBaseItems(items);
+    } catch {
+      setBaseItems([]);
+    }
+  }
+
+  // live file suggestions — the "see all results" pool is the agent search
+  useEffect(() => {
+    if (!mention || !token) return;
+    const q = mention.frag.trim();
+    if (q.length < 2) { setFileItems([]); return; }
+    const t = setTimeout(async () => {
+      setFileBusy(true);
+      try {
+        const res = await apiFetch<SearchAllResult>(
+          `/api/v1/files/search-all?q=${encodeURIComponent(q)}&limit=6`, token);
+        const items: MentionItem[] = [];
+        for (const d of res.devices) {
+          for (const r of d.results.slice(0, 6)) {
+            items.push({
+              ref: `@${r.name}`, kind: "file", label: r.name,
+              hint: `on ${d.device_name}`,
+              device_id: d.device_id, device_name: d.device_name,
+              path: r.path, isDir: r.is_dir,
+              access: devRole.current[d.device_id] ?? "owner",
+            });
+          }
+        }
+        setFileItems(items.slice(0, 6));
+      } catch {
+        setFileItems([]);
+      } finally {
+        setFileBusy(false);
+      }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [mention?.frag, token]);
+
+  const frag = (mention?.frag ?? "").toLowerCase();
+  const localItems = (baseItems ?? []).filter((i) =>
+    !frag || i.label.toLowerCase().includes(frag)
+  ).sort((a, b) =>
+    Number(b.label.toLowerCase().startsWith(frag)) -
+    Number(a.label.toLowerCase().startsWith(frag))
+  );
+  const devices = localItems.filter((i) => i.kind === "device").slice(0, 4);
+  const folders = localItems.filter((i) => i.kind === "folder").slice(0, 4);
+  const items = [...devices, ...folders, ...fileItems];
+  const open = mention !== null && (items.length > 0 || fileBusy);
+
+  function pick(item: MentionItem) {
+    const el = inputRef.current;
+    const caret = el?.selectionStart ?? prompt.length;
+    const before = prompt.slice(0, mention!.start);
+    const after = prompt.slice(caret);
+    const next = `${before}${item.ref} ${after}`;
+    setPrompt(next);
+    setMentions((ms) => [...ms.filter((m) => !(m.ref === item.ref && m.path === item.path)), item]);
+    setMention(null);
+    setFileItems([]);
+    requestAnimationFrame(() => {
+      const pos = before.length + item.ref.length + 1;
+      el?.focus();
+      el?.setSelectionRange(pos, pos);
+    });
+  }
+
+  function onChange(e: React.ChangeEvent<HTMLInputElement>) {
+    setPrompt(e.target.value);
+    const m = activeMention(e.target.value, e.target.selectionStart ?? 0);
+    setMention(m);
+    setSel(0);
+    if (m) void ensureItems();
+  }
+
+  function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (!open) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(s + 1, items.length - 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
+    else if (e.key === "Escape") { setMention(null); setFileItems([]); }
+    else if (e.key === "Enter" || e.key === "Tab") {
+      if (items[sel]) { e.preventDefault(); pick(items[sel]); }
+    }
+  }
+
+  async function run(p: string, confirm: boolean, ms: MentionPayload[]) {
     return apiFetch<TaskResult>("/api/v1/ai/task", token!, {
       method: "POST",
-      body: JSON.stringify({ prompt: p, confirm }),
+      body: JSON.stringify({ prompt: p, confirm, mentions: ms }),
     });
+  }
+
+  function liveMentions(p: string): MentionPayload[] {
+    // only send refs still present in the prompt (the user may have deleted one)
+    const low = p.toLowerCase();
+    return mentions
+      .filter((m) => low.includes(m.ref.toLowerCase()))
+      .map(({ label: _l, hint: _h, status: _s, isDir: _d, ...m }) => m);
   }
 
   async function submit(e: React.FormEvent, confirm = false) {
     e.preventDefault();
+    if (open && items[sel]) return;  // Enter picked a suggestion instead
     const p = prompt.trim();
     if (!p || !token) return;
+    const ms = liveMentions(p);
     setPrompt("");
-    const stamp = Date.now();
+    setMention(null);
+    setFileItems([]);
     setHistory((h) => [...h, { prompt: p, pending: true }]);
     try {
-      const result = await run(p, confirm);
+      const result = await run(p, confirm, ms);
       setHistory((h) =>
         h.map((m) => (m.prompt === p && m.pending ? { prompt: p, result } : m))
       );
@@ -63,13 +267,13 @@ export default function AssistantPage() {
         )
       );
     }
-    void stamp;
   }
 
   async function confirmStep(msg: Message) {
+    const ms = liveMentions(msg.prompt);
     setHistory((h) => h.map((m) => (m === msg ? { ...msg, pending: true } : m)));
     try {
-      const result = await run(msg.prompt, true);
+      const result = await run(msg.prompt, true, ms);
       setHistory((h) => h.map((m) => (m === msg ? { ...msg, result, pending: false } : m)));
     } catch (err) {
       setHistory((h) => h.map((m) => (m === msg ? { ...msg, pending: false,
@@ -83,6 +287,8 @@ export default function AssistantPage() {
         <h1 className="text-xl font-semibold">AI Assistant</h1>
         <p className="text-xs text-[var(--color-text-dim)]">
           Use natural language to manage your files, devices, and synchronization.
+          Type <span className="font-semibold text-[var(--color-accent)]">@</span> to
+          mention a computer, shared folder, or file.
         </p>
       </div>
 
@@ -160,15 +366,63 @@ export default function AssistantPage() {
       </div>
 
       <form onSubmit={submit} className="mt-4 pb-2">
-        <div className="input flex items-center gap-2 !py-2">
-          <input
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Type a command… e.g. 'On Henry-Laptop find the project.zip'"
-            className="flex-1 bg-transparent text-sm outline-none" />
-          <button type="submit" className="btn btn-primary !px-3 !py-2" aria-label="Send" disabled={!prompt.trim()}>
-            <SendHorizontal size={16} />
-          </button>
+        <div className="relative">
+          {open && (
+            <div className="card absolute bottom-full left-0 right-0 z-20 mb-2 max-h-72 overflow-y-auto p-1.5">
+              {[
+                { title: "Computers", rows: devices },
+                { title: "Folders", rows: folders },
+                { title: "Files", rows: fileItems },
+              ].map((g) => g.rows.length > 0 && (
+                <div key={g.title}>
+                  <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-dim)]">
+                    {g.title}
+                  </div>
+                  {g.rows.map((it) => {
+                    const idx = items.indexOf(it);
+                    return (
+                      <button
+                        type="button"
+                        key={`${it.ref}-${it.path ?? it.device_id ?? ""}`}
+                        onMouseDown={(e) => { e.preventDefault(); pick(it); }}
+                        onMouseEnter={() => setSel(idx)}
+                        className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left ${
+                          idx === sel ? "bg-[rgba(139,92,246,0.12)]" : ""}`}>
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+                          {it.kind === "device"
+                            ? <Monitor size={15} className="text-[var(--color-text-dim)]" />
+                            : it.kind === "folder"
+                            ? <Folder size={15} className="text-[var(--color-accent)]" />
+                            : <FileIcon name={it.label} isDir={it.isDir} size={15} />}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-sm">{it.label}</span>
+                        {it.kind === "device" && it.status && <StatusDot status={it.status} />}
+                        <span className="shrink-0 truncate text-[11px] text-[var(--color-text-dim)]">{it.hint}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+              {fileBusy && (
+                <div className="flex items-center gap-2 px-2.5 py-2 text-[11px] text-[var(--color-text-dim)]">
+                  <Spinner size={11} /> searching files…
+                </div>
+              )}
+            </div>
+          )}
+          <div className="input flex items-center gap-2 !py-2">
+            <input
+              ref={inputRef}
+              value={prompt}
+              onChange={onChange}
+              onKeyDown={onKeyDown}
+              onBlur={() => setTimeout(() => { setMention(null); setFileItems([]); }, 150)}
+              placeholder="e.g. 'add @report.pdf to @uche's @Videos folder'"
+              className="flex-1 bg-transparent text-sm outline-none" />
+            <button type="submit" className="btn btn-primary !px-3 !py-2" aria-label="Send" disabled={!prompt.trim()}>
+              <SendHorizontal size={16} />
+            </button>
+          </div>
         </div>
         <p className="mt-2 text-center text-[11px] text-[var(--color-text-dim)]">
           The planner only uses safe, allowlisted operations — destructive plans ask before running.
