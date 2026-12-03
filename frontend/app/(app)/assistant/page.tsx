@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bot, Check, CheckSquare, Download, Folder, FolderSearch, FolderSync, Monitor, Pencil, Send, SendHorizontal, ShieldAlert, Square, Trash2, X } from "lucide-react";
+import { Bot, Check, CheckSquare, Download, Folder, FolderSearch, FolderSync, History, Monitor, Pencil, Plus, Send, SendHorizontal, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import { apiFetch, API_URL } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
 import { formatBytes } from "@/lib/format";
@@ -54,6 +54,15 @@ interface MentionPayload {
   device_name?: string;
   path?: string;
   access?: string;
+}
+
+interface Convo {
+  id: string;
+  title: string;
+  at: number;
+  messages: Message[];
+  html: string;                        // composer DOM incl. chips
+  chips: Record<string, MentionItem>;  // mid → mention data
 }
 
 interface SearchAllResult {
@@ -189,9 +198,83 @@ function ResultRow({ row, devId, canWrite, onChanged }: {
 }
 
 export default function AssistantPage() {
-  const { token } = useAuth();
+  const { token, userId } = useAuth();
   const [prompt, setPrompt] = useState("");
   const [history, setHistory] = useState<Message[]>([]);
+  // conversations persist to localStorage — survive refresh/navigation
+  const [curId, setCurId] = useState(() => crypto.randomUUID());
+  const [convs, setConvs] = useState<Convo[]>([]);
+  const [histOpen, setHistOpen] = useState(false);
+  const storageKey = `netsync-ai-chat:${userId ?? "anon"}`;
+  const restored = useRef(false);
+
+  // ── conversation persistence ───────────────────────────────────────
+  // restore the latest conversation once the session is known
+  useEffect(() => {
+    if (restored.current || !userId) return;
+    restored.current = true;
+    try {
+      const cs: Convo[] = JSON.parse(
+        localStorage.getItem(storageKey) ?? "[]");
+      setConvs(cs);
+      const c = cs[0];
+      if (c) {
+        setCurId(c.id);
+        setHistory(c.messages);
+        chipMap.current = new Map(Object.entries(c.chips ?? {}));
+        midSeq.current = Object.keys(c.chips ?? {}).length;
+        requestAnimationFrame(() => {
+          if (editorRef.current) {
+            editorRef.current.innerHTML = c.html ?? "";
+            rebuildFromDom();
+          }
+        });
+      }
+    } catch { /* corrupt storage — start fresh */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, storageKey]);
+
+  // upsert the live convo into the list on every change — typed-but-
+  // unsent composer content persists too (chips live in the DOM html)
+  useEffect(() => {
+    if (!restored.current) return;
+    setConvs((cs) => {
+      const convo: Convo = {
+        id: curId,
+        title: history[0]?.prompt.slice(0, 48) || "New chat",
+        at: Date.now(),
+        messages: history.map((m) => ({ ...m, pending: false })),
+        html: editorRef.current?.innerHTML ?? "",
+        chips: Object.fromEntries(chipMap.current),
+      };
+      const next = [convo, ...cs.filter((c) => c.id !== curId)].slice(0, 30);
+      return history.length ? next : cs;
+    });
+  }, [history, prompt, curId]);
+
+  useEffect(() => {
+    if (!restored.current) return;
+    localStorage.setItem(storageKey, JSON.stringify(convs));
+  }, [convs, storageKey]);
+
+  function newChat() {
+    setCurId(crypto.randomUUID());
+    setHistory([]);
+    setComposerText("");
+    setHistOpen(false);
+  }
+
+  function switchConvo(c: Convo) {
+    setCurId(c.id);
+    setHistory(c.messages);
+    chipMap.current = new Map(Object.entries(c.chips ?? {}));
+    midSeq.current = Math.max(midSeq.current, Object.keys(c.chips ?? {}).length);
+    if (editorRef.current) {
+      editorRef.current.innerHTML = c.html ?? "";
+      rebuildFromDom();
+    }
+    setHistOpen(false);
+  }
   const bottomRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
 
@@ -655,13 +738,53 @@ export default function AssistantPage() {
 
   return (
     <div className="mx-auto flex w-full min-h-0 max-w-3xl flex-1 flex-col">
-      <div className="mb-4">
-        <h1 className="text-xl font-semibold">AI Assistant</h1>
-        <p className="text-xs text-[var(--color-text-dim)]">
-          Use natural language to manage your files, devices, and synchronization.
-          Type <span className="font-semibold text-[var(--color-accent)]">@</span> to
-          mention a computer, shared folder, or file.
-        </p>
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold">AI Assistant</h1>
+          <p className="text-xs text-[var(--color-text-dim)]">
+            Use natural language to manage your files, devices, and synchronization.
+            Type <span className="font-semibold text-[var(--color-accent)]">@</span> to
+            mention a computer, shared folder, or file.
+          </p>
+        </div>
+        <div className="relative flex shrink-0 gap-1.5 pt-0.5">
+          <button type="button" onClick={newChat} title="Start a new conversation"
+            className="btn btn-ghost !px-2.5 !py-1.5 !text-xs">
+            <Plus size={13} /> New chat
+          </button>
+          <button type="button" onClick={() => setHistOpen((o) => !o)}
+            title="Past conversations"
+            className={`btn btn-ghost !px-2.5 !py-1.5 !text-xs ${histOpen ? "!bg-[var(--color-surface-3)]" : ""}`}>
+            <History size={13} /> History
+          </button>
+          {histOpen && (
+            <div className="card absolute right-0 top-full z-30 mt-1.5 max-h-72 w-72 overflow-y-auto p-1.5">
+              {convs.every((c) => c.id === curId) && (
+                <div className="px-3 py-5 text-center text-[11px] text-[var(--color-text-dim)]">
+                  No past conversations yet
+                </div>
+              )}
+              {convs.filter((c) => c.messages.length).map((c) => (
+                <button key={c.id} type="button" onClick={() => switchConvo(c)}
+                  className={`flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--color-surface-3)] ${
+                    c.id === curId ? "bg-[rgba(139,92,246,0.10)]" : ""}`}>
+                  <span className="truncate text-[12px] font-medium text-[var(--color-text)]">
+                    {c.title}
+                    {c.id === curId && (
+                      <span className="ml-1.5 text-[9px] font-semibold uppercase tracking-wider text-[var(--color-accent)]">current</span>
+                    )}
+                  </span>
+                  <span className="text-[10px] text-[var(--color-text-faint)]">
+                    {c.messages.length} message{c.messages.length === 1 ? "" : "s"} ·{" "}
+                    {new Date(c.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                    {", "}
+                    {new Date(c.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="flex-1 space-y-4 overflow-y-auto pr-1">
@@ -908,7 +1031,7 @@ export default function AssistantPage() {
               suppressContentEditableWarning
               role="textbox"
               aria-label="Prompt"
-              data-placeholder="e.g. 'add @report.pdf to @uche's @Videos folder'"
+              data-placeholder="Describe a task — type @ to mention a computer, folder, or file"
               onInput={onEditorInput}
               onKeyDown={onKeyDown}
               onClick={onEditorClick}

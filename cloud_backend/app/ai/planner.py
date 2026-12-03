@@ -128,6 +128,10 @@ Rules:
   should ask its owner to upgrade them.
 - If the request is ambiguous, produce a single get_device_status or
   browse_folder step to gather info rather than guessing destructive ops.
+- If the question can be answered from the context (e.g. which folders
+  are shared, the caller's role on them, whether a device is offline),
+  answer in "summary" with "steps": [] — never fake a tool call for
+  information the context already carries.
 - Never invent absolute paths the user didn't give; prefer search_files
   first when the exact path is unknown. When a @mention carries a path,
   copy it verbatim into the arg — a step missing its required arg is
@@ -177,6 +181,7 @@ async def generate_plan(
     device_names: list[str],
     colleague_names: list[str] | None = None,
     mentions: list[dict] | None = None,
+    colleague_details: list[str] | None = None,
 ) -> Plan:
     """Call Gemini; returns a validated Plan or raises PlanError."""
     if not settings.gemini_api_key:
@@ -185,6 +190,9 @@ async def generate_plan(
     ctx = [f"User's own devices: {', '.join(device_names) or 'none'}"]
     if colleague_names:
         ctx.append(f"Devices shared with the user: {', '.join(colleague_names)}")
+    if colleague_details:
+        ctx.append("Folders shared with the user:")
+        ctx += [f"  {d}" for d in colleague_details]
     if mentions:
         ctx.append("Mentions (resolved @-references):")
         ctx += [f"  {_mention_line(m)}" for m in mentions]

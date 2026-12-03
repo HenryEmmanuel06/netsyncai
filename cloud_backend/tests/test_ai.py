@@ -70,7 +70,7 @@ async def test_task_without_key_422(client, auth_headers, monkeypatch):
 async def test_destructive_plan_needs_confirm(client, auth_headers, monkeypatch):
     from app.ai.planner import Plan, PlanStep
 
-    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None, details=None):
         return Plan(steps=[
             PlanStep(device="PC", tool="delete_file", args={"path": "C:\\x"})
         ], summary="delete it")
@@ -95,7 +95,7 @@ async def test_destructive_plan_needs_confirm(client, auth_headers, monkeypatch)
 async def test_readonly_plan_executes_immediately(client, auth_headers, monkeypatch):
     from app.ai.planner import Plan, PlanStep
 
-    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None, details=None):
         return Plan(steps=[
             PlanStep(device="PC", tool="browse_folder", args={"path": ""})
         ])
@@ -134,7 +134,7 @@ async def test_viewer_gets_clear_editor_denial(
     to rename gets a plain-language refusal, not an opaque failure."""
     await _share_to_other(client, auth_headers, bits=3)  # viewer
 
-    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None, details=None):
         return Plan(steps=[PlanStep(
             device="PC", tool="rename_file",
             args={"path": r"C:\shared\docs\a.txt", "new_name": "b.txt"})])
@@ -166,7 +166,7 @@ async def test_step_outside_shared_root_denied(
     """A path outside every granted root must not reach the agent at all."""
     await _share_to_other(client, auth_headers, bits=3)
 
-    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None, details=None):
         return Plan(steps=[PlanStep(
             device="PC", tool="download_file",
             args={"path": r"C:\elsewhere\secret.txt"})])
@@ -188,7 +188,7 @@ async def test_step_inside_shared_root_reaches_dispatch(
     test device is offline (dispatch attempted, not denied)."""
     await _share_to_other(client, auth_headers, bits=3)
 
-    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None, details=None):
         return Plan(steps=[PlanStep(
             device="PC", tool="download_file",
             args={"path": r"C:\shared\docs\a.txt"})])
@@ -207,7 +207,7 @@ async def test_sync_control_denied_on_colleague_device(
 ):
     await _share_to_other(client, auth_headers, bits=1023)  # even managers
 
-    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None, details=None):
         return Plan(steps=[PlanStep(
             device="PC", tool="stop_sync", args={"session_id": "s1"})])
 
@@ -381,7 +381,7 @@ async def test_device_status_expands_to_all_devices(
     client, auth_headers, monkeypatch
 ):
     """'status of my devices' with no device named → one step per PC."""
-    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None, details=None):
         return Plan(steps=[PlanStep(tool="get_device_status", args={})])
 
     r1 = await client.post("/api/v1/devices", json={"name": "PC1"},
@@ -441,7 +441,7 @@ async def test_missing_path_recovered_from_mention(
 ):
     """End to end: a path-less download step is healed by the mention and
     reaches dispatch (offline device → offline error, not 'missing')."""
-    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None, details=None):
         from app.ai.planner import resolve_mentions
         steps = [PlanStep(device="PC", tool="download_file", args={})]
         resolve_mentions(steps, mentions or [])
@@ -461,3 +461,4 @@ async def test_missing_path_recovered_from_mention(
     step = r.json()["steps"][0]
     assert step["args"]["path"] == r"C:\docs\HENRY EBONG 2.pdf"
     assert "missing" not in (step["error"] or "")
+

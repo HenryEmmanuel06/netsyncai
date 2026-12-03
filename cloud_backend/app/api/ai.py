@@ -287,13 +287,20 @@ async def run_task(
     grants = await store.list_shares_granted(auth.user_id)
     colleague_ids: set[str] = set()
     colleague_names: set[str] = set()
+    colleague_details: list[str] = []
     for s in grants:
-        if not (s["permissions"] & PERM_BROWSE):
+        bits = s["permissions"]
+        if not (bits & PERM_BROWSE):
             continue
         colleague_ids.add(s["device_id"])
         if s.get("device_name"):
             colleague_names.add(s["device_name"])
             by_name.setdefault(s["device_name"].lower(), s["device_id"])
+        role = ("manager" if bits & PERM_START_SYNC else
+                "editor" if bits & PERM_UPLOAD else "viewer")
+        colleague_details.append(
+            f"@{s['label']} on {s.get('device_name') or 'unknown'} "
+            f"— your role: {role} ({s['root_path']})")
 
     try:
         plan = await generate_plan(
@@ -301,6 +308,7 @@ async def run_task(
             [d.name for d in devices],
             sorted(colleague_names),
             [m.model_dump() for m in req.mentions],
+            colleague_details,
         )
     except PlanError as exc:
         raise http_422(str(exc))
