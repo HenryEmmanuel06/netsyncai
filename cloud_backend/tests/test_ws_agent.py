@@ -131,6 +131,32 @@ def test_ping_pong_heartbeat(client, auth_headers):
                 _answer_dispatch(ws, env, {"folders": []})
 
 
+def test_reconnect_replaces_stale_socket(client, auth_headers):
+    """Reconnect while the old server-side socket is still winding down
+    (network flap / proxy timeout / deploy): its cleanup must not unbind
+    the newer session or flip the device back offline."""
+    dev = _pair_device(client, auth_headers)
+    old = client.websocket_connect("/ws/agent")
+    old_ws = old.__enter__()
+    try:
+        old_ws.send_text(_hello(dev["device_id"], dev["device_credential"]))
+        assert _read_envelope(old_ws).type is MessageType.PONG
+
+        with client.websocket_connect("/ws/agent") as ws:
+            ws.send_text(_hello(dev["device_id"], dev["device_credential"]))
+            assert _read_envelope(ws).type is MessageType.PONG
+            # the superseded socket is closed server-side; draining its
+            # close frame means the stale handler's cleanup already ran
+            while old_ws.receive().get("type") != "websocket.close":
+                pass
+            time.sleep(0.1)   # let the stale finally settle fully
+            r = client.get("/api/v1/devices", headers=auth_headers)
+            d = next(d for d in r.json() if d["id"] == dev["device_id"])
+            assert d["status"] == "online"
+    finally:
+        old.__exit__(None, None, None)
+
+
 def test_presence_update_changes_status(client, auth_headers):
     dev = _pair_device(client, auth_headers)
     with client.websocket_connect("/ws/agent") as ws:

@@ -72,6 +72,11 @@ class DeviceStore(Protocol):
         machine_id: str | None = None,
     ) -> None: ...
     async def agent_disconnected(self, device_id: str) -> None: ...
+    async def reset_presence(self) -> int:
+        """Mark every device offline — called once at startup: this process
+        owns every socket, so a boot proves all previous connections died
+        (a hard restart would otherwise leave devices stuck "online")."""
+        ...
 
     # ── sync sessions ──
     async def create_sync(
@@ -409,6 +414,14 @@ class InMemoryDeviceStore:
         self._sessions.pop(device_id, None)
         if device_id in self._devices:
             self._devices[device_id]["status"] = "offline"
+
+    async def reset_presence(self) -> int:
+        n = 0
+        for d in self._devices.values():
+            if d["status"] != "offline":
+                d["status"] = "offline"
+                n += 1
+        return n
 
     # ── sync sessions ──
 

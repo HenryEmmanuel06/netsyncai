@@ -433,6 +433,21 @@ class SupabaseDeviceStore:
         )
         r.raise_for_status()
 
+    async def reset_presence(self) -> int:
+        """Every socket died with the previous process — clear whatever
+        presence it left behind so agents re-announce on reconnect."""
+        r = await self._client.patch(
+            "/devices", params={"status": "neq.offline"},
+            json={"status": "offline"})
+        r.raise_for_status()
+        n = len(r.json())
+        # open session rows from the dead process are closed too — they
+        # never got their disconnected_at stamp
+        await self._client.patch(
+            "/device_sessions", params={"disconnected_at": "is.null"},
+            json={"disconnected_at": _now().isoformat()})
+        return n
+
     # ── sync sessions ──
 
     async def create_sync(

@@ -111,20 +111,29 @@ async def agent_socket(
             await _close(ws, 4401, "auth_failed", "invalid device credential")
             return
 
-        await store.agent_connected(
-            device.id, hello.status.value, hello.agent_version,
-            hello.lan_address, hello.lan_port, machine_id=hello.machine_id,
-        )
         # the public IP decides LAN eligibility: two agents behind the same
         # NAT (office / hotspot) share it. Render proxies the socket, so the
         # real client address rides in x-forwarded-for.
         public_ip = (ws.headers.get("x-forwarded-for") or "").split(",")[0].strip() \
             or (ws.client.host if ws.client else "")
-        manager.register(device.id, ws, meta={
+        # bind before marking online: a previous socket for this device may
+        # still be tearing down (proxy flap, deploy) — its cleanup must find
+        # this socket already registered so it can't evict it or re-mark
+        # the device offline
+        superseded = manager.register(device.id, ws, meta={
             "public_ip": public_ip,
             "lan_address": hello.lan_address,
             "lan_port": hello.lan_port,
         })
+        if superseded is not None:
+            try:
+                await superseded.close(code=1012)  # replaced by a newer session
+            except Exception:
+                pass
+        await store.agent_connected(
+            device.id, hello.status.value, hello.agent_version,
+            hello.lan_address, hello.lan_port, machine_id=hello.machine_id,
+        )
         await ws.send_text(_env(MessageType.PONG, {"session": "ready"}))
         log.info("device %s connected (%s)", device.id, device.name)
         await log_activity(store, device.owner_id, "device.online",
@@ -189,8 +198,9 @@ async def agent_socket(
     except (asyncio.TimeoutError, json.JSONDecodeError, ValueError):
         await _close(ws, 4400, "protocol_error", "invalid handshake")
     finally:
-        if device is not None:
-            manager.unregister(device.id)
+        # only mark offline when this socket was still the live binding —
+        # a superseded handler cleaning up must not flip the newer session
+        if device is not None and manager.unregister(device.id, ws):
             await store.agent_disconnected(device.id)
             log.info("device %s disconnected", device.id)
             await log_activity(store, device.owner_id, "device.offline",

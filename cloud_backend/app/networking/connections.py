@@ -15,13 +15,25 @@ class ConnectionManager:
         self._sockets: dict[str, WebSocket] = {}
         self._meta: dict[str, dict] = {}
 
-    def register(self, device_id: str, ws: WebSocket, meta: dict | None = None) -> None:
+    def register(self, device_id: str, ws: WebSocket, meta: dict | None = None) -> WebSocket | None:
+        """Bind the device to this socket. Returns the superseded socket (if
+        any) so the caller can close it — the stale handler's cleanup then
+        no-ops instead of unbinding the newer session."""
+        old = self._sockets.get(device_id)
         self._sockets[device_id] = ws
         self._meta[device_id] = meta or {}
+        return old if old is not ws else None
 
-    def unregister(self, device_id: str) -> None:
-        self._sockets.pop(device_id, None)
-        self._meta.pop(device_id, None)
+    def unregister(self, device_id: str, ws: WebSocket | None = None) -> bool:
+        """Unbind the device. When `ws` is given it is only removed if it is
+        still the live socket — a stale handler must not evict a newer
+        connection. Returns True when a binding was actually removed."""
+        if ws is not None and self._sockets.get(device_id) is not ws:
+            return False
+        removed = self._sockets.pop(device_id, None)
+        if removed is not None:
+            self._meta.pop(device_id, None)
+        return removed is not None
 
     def is_connected(self, device_id: str) -> bool:
         return device_id in self._sockets

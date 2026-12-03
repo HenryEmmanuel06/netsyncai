@@ -7,6 +7,7 @@ Phase 2 adds: pairing, agent WebSocket (/ws/agent), presence.
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -22,10 +23,28 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # this process owns every agent socket — a (re)start proves all prior
+    # connections died, so clear any presence the last process left behind
+    from app.api.deps import get_device_store
+    try:
+        n = await get_device_store().reset_presence()
+        if n:
+            logging.getLogger("netsync").info(
+                "reset %d stale online device(s) on startup", n)
+    except Exception:
+        logging.getLogger("netsync").warning(
+            "presence reset failed", exc_info=True)
+    yield
+
+
 app = FastAPI(
     title="NetSync AI Coordinator",
     version="0.1.0",
     docs_url="/docs" if settings.debug else None,
+    lifespan=lifespan,
 )
 
 @app.exception_handler(Exception)
