@@ -229,6 +229,7 @@ async def generate_plan(
 
     resolve_mentions(plan.steps, mentions or [], prompt)
     validate_steps(plan.steps)
+    plan.steps = dedupe_steps(plan.steps)
     return plan
 
 
@@ -351,6 +352,22 @@ def validate_steps(steps: list[PlanStep]) -> None:
                 raise PlanError(f"step {i}: '{s.tool}.{arg}' must be a string")
             if want is int and not isinstance(val, int):
                 raise PlanError(f"step {i}: '{s.tool}.{arg}' must be an int")
+
+
+def dedupe_steps(steps: list[PlanStep]) -> list[PlanStep]:
+    """The model sometimes emits the same step twice — identical
+    tool+device+args should run once (a repeated send just
+    collision-renames a duplicate on the destination)."""
+    seen: set = set()
+    out: list[PlanStep] = []
+    for s in steps:
+        key = (s.tool, s.device,
+               tuple(sorted((k, str(v)) for k, v in s.args.items())))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(s)
+    return out
 
 
 def needs_confirmation(plan: Plan) -> bool:

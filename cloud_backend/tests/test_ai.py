@@ -319,6 +319,18 @@ def test_browse_search_includes_folders():
     assert ("x.txt", False) not in names
 
 
+def test_dedupe_steps():
+    from app.ai.planner import dedupe_steps
+    a = PlanStep(tool="send_between",
+                 args={"path": "a", "dest_device": "u", "dest_path": "V"})
+    b = PlanStep(tool="send_between",
+                 args={"dest_path": "V", "path": "a", "dest_device": "u"})
+    c = PlanStep(tool="send_between",
+                 args={"path": "a", "dest_device": "u", "dest_path": "W"})
+    out = dedupe_steps([a, b, c])
+    assert len(out) == 2 and out[1].args["dest_path"] == "W"
+
+
 def test_guess_query_all_the_pdf_files():
     from app.ai.planner import _guess_query, resolve_mentions
     assert _guess_query("give me the list of all the pdf files inside @Desktop") == "pdf"
