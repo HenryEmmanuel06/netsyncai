@@ -106,7 +106,7 @@ function NavLink({ item, active, count, collapsed }: { item: NavItem; active: bo
       className={`group relative flex items-center gap-2.5 rounded-[0.65rem] px-2.5 py-[8px] text-[13px] transition-all ${
         collapsed ? "lg:justify-center lg:px-0 lg:py-2" : ""} ${
         active
-          ? "bg-gradient-to-br from-[#a07bff] via-[#8b5cf6] to-[#7c4dff] font-semibold text-white shadow-[0_6px_18px_-6px_rgba(139,92,246,0.7),inset_0_1px_0_rgba(255,255,255,0.25)]"
+          ? "bg-gradient-to-br from-[#a07bff] via-[#8b5cf6] to-[#7c4dff] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]"
           : "text-[var(--color-text-dim)] hover:bg-[rgba(255,255,255,0.04)] hover:text-[var(--color-text)]"
       }`}>
       <Icon size={16} className={`shrink-0 transition-colors ${
@@ -232,9 +232,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </button>
         <div className="flex items-center pr-3">
           <Link href="/dashboard" className={`flex flex-1 items-center gap-2.5 px-4 pb-4 pt-5 ${collapsed ? "lg:justify-center lg:px-0" : ""}`}>
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#a07bff] via-[#8b5cf6] to-[#ff8a5c] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_14px_-4px_rgba(139,92,246,0.7)]">
-              <Boxes size={17} className="text-white" />
-            </span>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/icons/netsync.png" alt="NetSync AI"
+              className="h-9 w-9 shrink-0 rounded-xl" />
             <div className={`leading-tight ${collapsed ? "lg:hidden" : ""}`}>
               <div className="text-[15px] font-semibold tracking-tight">NetSync AI</div>
               <div className="text-[10px] text-[var(--color-text-faint)]">Distributed file automation</div>

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -206,7 +207,7 @@ async def generate_plan(
     except (KeyError, IndexError, ValidationError, ValueError) as exc:
         raise PlanError(f"invalid plan from model: {exc}") from exc
 
-    resolve_mentions(plan.steps, mentions or [])
+    resolve_mentions(plan.steps, mentions or [], prompt)
     validate_steps(plan.steps)
     return plan
 
@@ -217,7 +218,25 @@ PATH_ARG_TOOLS = {
 }
 
 
-def resolve_mentions(steps: list[PlanStep], mentions: list[dict]) -> None:
+def _guess_query(prompt: str) -> str | None:
+    """'files named proposals' → 'proposals'; 'find the report' → 'report'."""
+    m = re.search(r"(?:named|called|like)\s+[\"']?(.+?)[\"']?\s*[.?!]?\s*$",
+                  prompt, re.I)
+    if not m:
+        m = re.search(
+            r"(?:search(?:ing)?|find|look(?:ing)?\s+for|for)\s+"
+            r"(?:my\s+)?(?:files?|folders?|documents?|anything)\s*"
+            r"(?:named|called|like|matching)?\s*[\"']?(.+?)[\"']?\s*[.?!]?\s*$",
+            prompt, re.I)
+    if not m:
+        return None
+    q = re.sub(r"\s*(files?|folders?|documents?)\s*$", "", m.group(1).strip())
+    return q or None
+
+
+def resolve_mentions(
+    steps: list[PlanStep], mentions: list[dict], prompt: str = ""
+) -> None:
     """Fill path-like args the model left out from the caller's resolved
     @-mentions — the mention already knows the real absolute path, the
     model only had to say which ref it meant. Also fills a blank device
@@ -229,6 +248,9 @@ def resolve_mentions(steps: list[PlanStep], mentions: list[dict]) -> None:
 
     for s in steps:
         used: dict | None = None
+        if s.tool == "search_files" and "query" not in s.args:
+            if q := _guess_query(prompt):
+                s.args["query"] = q
         if s.tool in PATH_ARG_TOOLS and "path" not in s.args:
             used = f or d
             if used:

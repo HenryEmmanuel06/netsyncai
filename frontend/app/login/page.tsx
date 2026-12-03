@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Boxes } from "lucide-react";
+
 import { getSupabaseBrowser, supabaseConfigured } from "@/lib/supabase";
 import { Spinner } from "@/components/ui";
 
@@ -52,9 +52,8 @@ export default function LoginPage() {
     <main className="flex min-h-screen items-center justify-center p-8">
       <form onSubmit={submit} className="card w-full max-w-sm space-y-4 p-7">
         <Link href="/" className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#8b5cf6] to-[#5f32d6]">
-            <Boxes size={18} className="text-white" />
-          </span>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/icons/netsync.png" alt="NetSync AI" className="h-9 w-9 rounded-xl" />
           <span className="font-semibold">NetSync AI</span>
         </Link>
         <h1 className="pt-2 text-xl font-semibold">

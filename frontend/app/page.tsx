@@ -1,14 +1,13 @@
 import Link from "next/link";
-import { ArrowRight, Boxes, RefreshCw, Search, Share2, Zap } from "lucide-react";
+import { ArrowRight, RefreshCw, Search, Share2, Zap } from "lucide-react";
 
 export default function Home() {
   return (
     <main className="flex min-h-screen flex-col">
       <header className="flex items-center justify-between px-8 py-5">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#8b5cf6] to-[#5f32d6]">
-            <Boxes size={18} className="text-white" />
-          </span>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/icons/netsync.png" alt="NetSync AI" className="h-9 w-9 rounded-xl" />
           <span className="font-semibold">NetSync AI</span>
         </div>
         <Link href="/login" className="btn btn-ghost">Sign in</Link>

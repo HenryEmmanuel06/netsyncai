@@ -89,6 +89,7 @@ export interface GrantEntry {
   id: string;
   folder_id: string;
   subject_user_id: string;
+  subject_email?: string | null;
   permissions_granted: number;
   created_at?: string;
 }

@@ -361,9 +361,12 @@ kbd, .kbd {
 
 ::placeholder { color: var(--color-text-faint); }
 
-*::-webkit-scrollbar { width: 8px; height: 8px; }
-*::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 4px; }
-*::-webkit-scrollbar-thumb:hover { background: var(--color-border-strong); }
+/* hairline scrollbars — Chrome/Safari/Edge. Firefox can't go below its
+   'thin' keyword, so it gets that as the closest match. */
+* { scrollbar-width: thin; scrollbar-color: var(--color-border-strong) transparent; }
+*::-webkit-scrollbar { width: 1px; height: 1px; }
+*::-webkit-scrollbar-thumb { background: var(--color-border-strong); border-radius: 1px; }
+*::-webkit-scrollbar-thumb:hover { background: var(--color-text-faint); }
 *::-webkit-scrollbar-track { background: transparent; }
 
 @keyframes fade-up {

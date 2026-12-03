@@ -126,8 +126,23 @@ async def _collect_chat_download(
 ) -> dict:
     """Pull the agent's TRANSFER_* stream into a browser-fetchable buffer
     and hand the UI a one-shot URL — a chat reply can't stream bytes."""
+    get_first = asyncio.ensure_future(queue.get())
     try:
-        first = await asyncio.wait_for(queue.get(), TRANSFER_TIMEOUT)
+        # a refused download (offline device, denied path) finishes the
+        # dispatch with no transfer at all — race the queue against it or
+        # we'd wait out the whole timeout on an empty queue
+        done, _ = await asyncio.wait(
+            {get_first, dispatch_task}, timeout=TRANSFER_TIMEOUT,
+            return_when=asyncio.FIRST_COMPLETED)
+        if not done:
+            get_first.cancel()
+            raise CommandTimeout()
+        if dispatch_task in done:
+            get_first.cancel()
+            if dispatch_task.exception() is not None:
+                raise dispatch_task.exception()
+            raise CommandFailed("download failed — no transfer started")
+        first = get_first.result()
         if first.type is not MessageType.TRANSFER_BEGIN:
             raise CommandFailed("download failed — the agent refused it")
         begin = TransferBegin.model_validate(first.payload)

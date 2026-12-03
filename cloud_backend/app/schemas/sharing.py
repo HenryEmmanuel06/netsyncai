@@ -36,6 +36,7 @@ class GrantResponse(BaseModel):
     id: str
     folder_id: str
     subject_user_id: str
+    subject_email: str | None = None   # resolved for display; never required
     permissions_granted: int
     created_at: datetime | str | None = None
 

@@ -171,6 +171,7 @@ class InMemoryDeviceStore:
         self._devices: dict[str, dict] = {}
         self._pairing: dict[str, dict] = {}   # code_hash -> record
         self._sessions: dict[str, dict] = {}  # device_id -> session
+        self._emails: dict[str, str] = {}     # user_id -> email (display)
 
     # ── registry ──
 
@@ -322,7 +323,7 @@ class InMemoryDeviceStore:
         return cur
 
     async def ensure_profile(self, user_id: str, email: str) -> None:
-        pass  # in-memory store has no FK constraints
+        self._emails[user_id] = email
 
     async def redeem_pairing(
         self, code: str, agent_version: str | None,
@@ -587,7 +588,8 @@ class InMemoryDeviceStore:
 
     async def list_grants(self, folder_id: str) -> list[dict]:
         return [
-            g for g in getattr(self, "_grants", {}).values()
+            {**g, "subject_email": getattr(self, "_emails", {}).get(g["subject_user_id"])}
+            for g in getattr(self, "_grants", {}).values()
             if g["folder_id"] == folder_id
         ]
 

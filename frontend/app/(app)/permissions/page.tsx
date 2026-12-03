@@ -695,9 +695,18 @@ export default function PermissionsPage() {
                       <td className="px-3 py-3 sm:px-4">
                         <div className="flex items-center gap-2.5">
                           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-surface-3)] text-xs font-bold">
-                            {initials(g.subject_user_id)}
+                            {initials(g.subject_email || g.subject_user_id)}
                           </span>
-                          <span className="hidden font-mono text-xs sm:inline">{g.subject_user_id.slice(0, 8)}…</span>
+                          <div className="min-w-0">
+                            <div className="truncate text-[13px]">
+                              {g.subject_email || `${g.subject_user_id.slice(0, 8)}…`}
+                            </div>
+                            {g.subject_email && (
+                              <div className="hidden truncate font-mono text-[10px] text-[var(--color-text-faint)] sm:block">
+                                {g.subject_user_id.slice(0, 8)}…
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </td>
                       <td className="px-3 py-3 sm:px-4">

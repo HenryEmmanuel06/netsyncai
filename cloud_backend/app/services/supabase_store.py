@@ -714,7 +714,18 @@ class SupabaseDeviceStore:
             params={"folder_id": f"eq.{folder_id}"},
         )
         r.raise_for_status()
-        return r.json()
+        grants = r.json()
+        if not grants:
+            return grants
+        # batch-resolve emails so the UI shows who each grant is for
+        # instead of raw user ids
+        ids = ",".join({g["subject_user_id"] for g in grants})
+        r = await self._client.get(
+            "/profiles", params={"id": f"in.({ids})", "select": "id,email"})
+        r.raise_for_status()
+        emails = {p["id"]: p["email"] for p in r.json()}
+        return [{**g, "subject_email": emails.get(g["subject_user_id"])}
+                for g in grants]
 
     async def delete_share(self, owner_id: str, folder_id: str) -> None:
         r = await self._client.delete(
