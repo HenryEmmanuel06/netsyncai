@@ -298,10 +298,9 @@ export default function AssistantPage() {
           `/api/v1/files/search-all?q=${encodeURIComponent(q)}&limit=8`, token);
         const items: MentionItem[] = [];
         const seen = new Set<string>();   // same file via index + live scan
-        // per-device cap so one PC can't crowd out another's files
         for (const d of res.devices) {
           const role = devRole.current[d.device_id];
-          for (const r of d.results.slice(0, 5)) {
+          for (const r of d.results) {   // no cap — the panel scrolls
             const key = `${d.device_id}|${r.path ?? r.name}`;
             if (seen.has(key)) continue;
             seen.add(key);
@@ -317,7 +316,7 @@ export default function AssistantPage() {
             });
           }
         }
-        setFileItems(items.slice(0, 10));
+        setFileItems(items);
       } catch {
         setFileItems([]);
       } finally {
@@ -848,7 +847,8 @@ export default function AssistantPage() {
               {[
                 { title: "Computers", rows: devices },
                 { title: "Folders", rows: folders },
-                { title: "Files", rows: fileItems.filter((r) => !r.isDir) },
+                { title: "Files", rows: fileItems.filter((r) =>
+                    !r.isDir && matchRef(r, mention.frag)) },
               ].map((g) => g.rows.length > 0 && (
                 <div key={g.title}>
                   <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-dim)]">
