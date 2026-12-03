@@ -26,10 +26,12 @@ GEMINI_URL = (
     "{model}:generateContent?key={key}"
 )
 
-# ops that touch data — require the caller to confirm the plan first
+# ops that touch data — require the caller to confirm the plan first.
+# send_file / send_between aren't destructive: neither schema has an
+# overwrite flag, so a send can only CREATE a file (existing names
+# collision-rename) — the destination is never clobbered.
 DESTRUCTIVE_TOOLS = {
-    "delete_file", "rename_file", "move_file", "send_file",
-    "send_between",
+    "delete_file", "rename_file", "move_file",
     "stop_sync", "pause_sync",
 }
 
