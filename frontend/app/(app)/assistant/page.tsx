@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bot, Check, CheckSquare, Download, Folder, FolderSearch, FolderSync, Monitor, Send, SendHorizontal, ShieldAlert, Square, X } from "lucide-react";
+import { Bot, Check, CheckSquare, Download, Folder, FolderSearch, FolderSync, Monitor, Pencil, Send, SendHorizontal, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import { apiFetch, API_URL } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
 import { formatBytes } from "@/lib/format";
@@ -65,6 +65,129 @@ interface SearchAllResult {
   }[];
 }
 
+/** One file row inside a step's result list — download always,
+ * rename/delete when the caller can write (owner or editor+). */
+function ResultRow({ row, devId, canWrite, onChanged }: {
+  row: { name: string; path?: string; is_dir?: boolean; size?: number };
+  devId?: string;
+  canWrite: boolean;
+  onChanged: (kind: "renamed" | "deleted", row: unknown, newName?: string) => void;
+}) {
+  const { token } = useAuth();
+  const [editing, setEditing] = useState(false);
+  const [newName, setNewName] = useState(row.name);
+  const [confirmDel, setConfirmDel] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const actionable = !!devId && !!row.path && !row.is_dir;
+
+  async function download() {
+    if (!devId || !row.path) return;
+    const r = await fetch(
+      `${API_URL}/api/v1/devices/${devId}/files/download?path=${encodeURIComponent(row.path)}`,
+      { headers: { Authorization: `Bearer ${token}` } });
+    if (!r.ok) { setErr("download failed"); return; }
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = row.name;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function rename() {
+    const name = newName.trim();
+    if (!name || name === row.name || !devId || !row.path) { setEditing(false); return; }
+    setBusy(true); setErr("");
+    try {
+      await apiFetch(`/api/v1/devices/${devId}/files/rename`, token!, {
+        method: "POST",
+        body: JSON.stringify({ path: row.path, new_name: name }),
+      });
+      onChanged("renamed", row, name);
+      setEditing(false);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "rename failed");
+    } finally { setBusy(false); }
+  }
+
+  async function del() {
+    if (!confirmDel) {
+      setConfirmDel(true);
+      setTimeout(() => setConfirmDel(false), 3000);
+      return;
+    }
+    setBusy(true); setErr("");
+    try {
+      await apiFetch(
+        `/api/v1/devices/${devId}/files/file?path=${encodeURIComponent(row.path!)}`,
+        token!, { method: "DELETE" });
+      onChanged("deleted", row);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "delete failed");
+      setConfirmDel(false);
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="group flex items-center gap-2 px-2.5 py-1">
+      <FileIcon name={row.name} isDir={row.is_dir} size={13} />
+      {editing ? (
+        <input
+          autoFocus
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void rename();
+            else if (e.key === "Escape") setEditing(false);
+          }}
+          className="min-w-0 flex-1 rounded bg-[var(--color-surface-3)] px-1.5 py-0.5 text-[12px] text-[var(--color-text)] outline-none ring-1 ring-[var(--color-primary)]" />
+      ) : (
+        <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-text)]">{row.name}</span>
+      )}
+      {err && <span className="shrink-0 text-[10px] text-[var(--color-danger)]">{err}</span>}
+      {row.size != null && !editing && (
+        <span className="shrink-0 text-[10px] text-[var(--color-text-faint)]">{formatBytes(row.size)}</span>
+      )}
+      {actionable && !editing && (
+        <span className="flex shrink-0 items-center gap-0.5 text-[var(--color-text-faint)]">
+          {busy ? <Spinner size={12} /> : (
+            <>
+              <button type="button" title="Download" onClick={() => void download()}
+                className="rounded p-1 hover:bg-[var(--color-surface-3)] hover:text-[var(--color-accent)]">
+                <Download size={13} />
+              </button>
+              {canWrite && (
+                <>
+                  <button type="button" title="Rename"
+                    onClick={() => { setNewName(row.name); setEditing(true); }}
+                    className="rounded p-1 hover:bg-[var(--color-surface-3)] hover:text-[var(--color-accent)]">
+                    <Pencil size={12} />
+                  </button>
+                  <button type="button" title={confirmDel ? "Click again to delete" : "Delete"}
+                    onClick={() => void del()}
+                    className={`rounded p-1 ${confirmDel
+                      ? "bg-[rgba(248,113,113,0.2)] text-[var(--color-danger)]"
+                      : "hover:bg-[var(--color-surface-3)] hover:text-[var(--color-danger)]"}`}>
+                    <Trash2 size={12} />
+                  </button>
+                </>
+              )}
+            </>
+          )}
+        </span>
+      )}
+      {editing && (
+        <button type="button" title="Apply" onClick={() => void rename()} disabled={busy}
+          className="shrink-0 rounded p-1 text-[var(--color-online)] hover:bg-[var(--color-surface-3)]">
+          {busy ? <Spinner size={12} /> : <Check size={13} />}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function AssistantPage() {
   const { token } = useAuth();
   const [prompt, setPrompt] = useState("");
@@ -81,6 +204,7 @@ export default function AssistantPage() {
   const [fileItems, setFileItems] = useState<MentionItem[]>([]);
   const [fileBusy, setFileBusy] = useState(false);
   const devRole = useRef<Record<string, string>>({});
+  const devIdByName = useRef<Record<string, string>>({});
   const itemsLoadedAt = useRef(0);
   const chipMap = useRef(new Map<string, MentionItem>());
   const midSeq = useRef(0);
@@ -112,6 +236,7 @@ export default function AssistantPage() {
           access: "owner", status: d.status,
         });
         devRole.current[d.id] = "owner";
+        devIdByName.current[d.name.toLowerCase()] = d.id;
       }
       const seen = new Set(ownIds);
       for (const s of shares.granted) {
@@ -129,6 +254,7 @@ export default function AssistantPage() {
             access: role, status: s.device_online ? "online" : "offline",
           });
         }
+        if (s.device_name) devIdByName.current[s.device_name.toLowerCase()] = s.device_id;
       }
       const base = (p: string) => p.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || p;
       for (const s of shares.owned) {
@@ -583,6 +709,12 @@ export default function AssistantPage() {
                     || res.copied || res.deleted || res.created);
                   const listing = (res?.results ?? res?.entries ?? []).slice(0, 8);
                   const moreCount = (res?.results ?? res?.entries ?? []).length - listing.length;
+                  const devId = s.device
+                    ? devIdByName.current[s.device.toLowerCase()]
+                    : undefined;
+                  const rowRole = devId ? devRole.current[devId] : undefined;
+                  const canWrite = rowRole === "owner" || rowRole === "editor"
+                    || rowRole === "manager";
                   return (
                   <div key={j} className="flex items-start gap-2 text-xs">
                     <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
@@ -604,13 +736,31 @@ export default function AssistantPage() {
                       {listing.length > 0 && (
                         <div className="mt-1.5 space-y-px overflow-hidden rounded-lg border border-[var(--color-border)] bg-[rgba(0,0,0,0.22)] py-1">
                           {listing.map((r, k) => (
-                            <div key={k} className="flex items-center gap-2 px-2.5 py-1">
-                              <FileIcon name={r.name} isDir={r.is_dir} size={13} />
-                              <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-text)]">{r.name}</span>
-                              {r.size != null && (
-                                <span className="shrink-0 text-[10px] text-[var(--color-text-faint)]">{formatBytes(r.size)}</span>
-                              )}
-                            </div>
+                            <ResultRow key={k} row={r} devId={devId} canWrite={canWrite}
+                              onChanged={(kind, row, name) => {
+                                setHistory((h) => h.map((x) => x === m ? {
+                                  ...x,
+                                  result: {
+                                    ...x.result!,
+                                    steps: x.result!.steps.map((st, i) => {
+                                      if (i !== j || !st.result) return st;
+                                      const rr = st.result as { results?: unknown[]; entries?: unknown[] };
+                                      const patch = (list?: unknown[]) =>
+                                        list?.map((it) => it === row && name
+                                          ? { ...(it as typeof r), name,
+                                              path: (r.path ?? "").replace(/[^\\/]+$/, "") + name }
+                                          : it)
+                                          .filter((it) => kind !== "deleted" || it !== row);
+                                      return {
+                                        ...st,
+                                        result: { ...rr,
+                                          results: patch(rr.results),
+                                          entries: patch(rr.entries) },
+                                      };
+                                    }),
+                                  },
+                                } : x));
+                              }} />
                           ))}
                           {moreCount > 0 && (
                             <div className="px-2.5 py-1 text-[10.5px] text-[var(--color-text-faint)]">
