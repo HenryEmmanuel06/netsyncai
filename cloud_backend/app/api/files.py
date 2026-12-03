@@ -8,6 +8,7 @@ uploads stream base64 chunks over the agent's existing WSS connection
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import hashlib
 import logging
@@ -181,6 +182,44 @@ async def convert_document(
     return result
 
 
+async def _browse_search(device_id: str, root: str, q: str,
+                         ext: str | None) -> list[dict]:
+    """Fallback for a colleague device whose index missed the file — the
+    share root itself is definitely browseable, so walk up to 3 levels /
+    ~40 dirs of it and match names live (like the Files page does)."""
+    ql = q.strip().lower()
+    if not ql:
+        return []
+    want_ext = f".{ext.lstrip('.').lower()}" if ext else None
+    out: list[dict] = []
+    pending = [(root, 0)]
+    seen_dirs = 0
+    while pending and seen_dirs < 40 and len(out) < 60:
+        d, depth = pending.pop(0)
+        seen_dirs += 1
+        try:
+            res = await dispatch(
+                device_id, "browse_folder", {"path": d}, timeout=20)
+        except (DeviceOffline, CommandTimeout, CommandFailed):
+            continue
+        for e in res.get("entries", []):
+            name = (e.get("name") or "").lower()
+            if e.get("is_dir"):
+                if depth < 3 and e.get("path"):
+                    pending.append((e["path"], depth + 1))
+                continue
+            if want_ext and not name.endswith(want_ext):
+                continue
+            if ql in name:
+                out.append({
+                    "name": e["name"],
+                    "path": e.get("path") or f"{d}\\{e['name']}",
+                    "is_dir": False, "size": e.get("size"),
+                    "mtime": e.get("mtime"),
+                })
+    return out
+
+
 @router.get("/search", response_model=SearchResponse)
 @_map_errors
 async def search(
@@ -213,6 +252,17 @@ async def search(
             r for r in results
             if _under_roots(r.get("path", ""), allowed_roots)
         ]
+        if not results and q.strip():
+            # colleague agent's index is stale/empty — live-browse the
+            # granted roots instead (same fallback as search-all)
+            browsed = await asyncio.gather(
+                *[_browse_search(device_id, r["root_path"], q, ext)
+                  for r in allowed_roots[:4]])
+            seen_p: set[str] = set()
+            results = [
+                r for r in (x for group in browsed for x in group)
+                if not (r["path"] in seen_p or seen_p.add(r["path"]))
+            ]
     return SearchResponse(query=q, results=results[:limit])
 
 
