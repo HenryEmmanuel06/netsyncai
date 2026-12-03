@@ -549,7 +549,7 @@ export default function AssistantPage() {
             </div>
             {m.pending && (
               <div className="flex items-center gap-2 text-xs text-[var(--color-text-dim)]">
-                <Spinner size={12} /> planning…
+                <Spinner size={12} /> {m.result ? "running…" : "planning…"}
               </div>
             )}
             {m.error && (
@@ -573,7 +573,14 @@ export default function AssistantPage() {
                     results?: { name: string; path?: string; is_dir?: boolean; size?: number }[];
                     entries?: { name: string; path?: string; is_dir?: boolean; size?: number }[];
                     roots?: { path: string; label?: string }[];
+                    written_to?: string; out_path?: string; moved?: string;
+                    renamed?: string; copied?: string; deleted?: string;
+                    created?: string; bytes?: number;
                   } | null;
+                  // "send @f to @uche @Videos" → the destination it wrote to
+                  const outcome = res && (
+                    res.written_to || res.out_path || res.moved || res.renamed
+                    || res.copied || res.deleted || res.created);
                   const listing = (res?.results ?? res?.entries ?? []).slice(0, 8);
                   const moreCount = (res?.results ?? res?.entries ?? []).length - listing.length;
                   return (
@@ -588,6 +595,12 @@ export default function AssistantPage() {
                       <span className="font-mono">{s.tool}</span>
                       {s.device && <span className="text-[var(--color-text-dim)]"> on {s.device}</span>}
                       {s.error && <div className="text-[var(--color-danger)]">{s.error}</div>}
+                      {s.ok && outcome && (
+                        <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--color-text-dim)]">
+                          <Check size={10} className="text-[var(--color-online)]" />
+                          <span className="truncate">→ {outcome}{res?.bytes ? ` (${formatBytes(res.bytes)})` : ""}</span>
+                        </div>
+                      )}
                       {listing.length > 0 && (
                         <div className="mt-1.5 space-y-px overflow-hidden rounded-lg border border-[var(--color-border)] bg-[rgba(0,0,0,0.22)] py-1">
                           {listing.map((r, k) => (
