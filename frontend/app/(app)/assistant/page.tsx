@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bot, Check, Download, Folder, FolderSearch, FolderSync, Monitor, Send, SendHorizontal, ShieldAlert, X } from "lucide-react";
+import { Bot, Check, CheckSquare, Download, Folder, FolderSearch, FolderSync, Monitor, Send, SendHorizontal, ShieldAlert, Square, X } from "lucide-react";
 import { apiFetch, API_URL } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
+import { formatBytes } from "@/lib/format";
 import { FileIcon, Spinner, StatusDot } from "@/components/ui";
 import type { Device, SharedFolder, TaskResult } from "@/types";
 
@@ -217,6 +218,24 @@ export default function AssistantPage() {
     });
   }
 
+  /** Checkbox on a file row: insert the ref and reopen the mention on a
+   * fresh "@" so several files can be checked without typing @ again.
+   * The bare "@" left behind is stripped on send. */
+  function multiPick(item: MentionItem) {
+    const el = inputRef.current;
+    const caret = el?.selectionStart ?? prompt.length;
+    const before = prompt.slice(0, mention!.start);
+    const after = prompt.slice(caret);
+    setPrompt(`${before}${item.ref} @${after}`);
+    setMentions((ms) => [...ms.filter((m) => !(m.ref === item.ref && m.path === item.path)), item]);
+    const at = before.length + item.ref.length + 1;
+    setMention({ frag: "", start: at });
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(at + 1, at + 1);
+    });
+  }
+
   function onChange(e: React.ChangeEvent<HTMLInputElement>) {
     setPrompt(e.target.value);
     const m = activeMention(e.target.value, e.target.selectionStart ?? 0);
@@ -253,7 +272,8 @@ export default function AssistantPage() {
   async function submit(e: React.FormEvent, confirm = false) {
     e.preventDefault();
     if (open && items[sel]) return;  // Enter picked a suggestion instead
-    const p = prompt.trim();
+    // strip stray "@" left over from checkbox multi-selects
+    const p = prompt.replace(/@(?=[\s,.;:!?]|$)/g, " ").replace(/\s+/g, " ").trim();
     if (!p || !token) return;
     const ms = liveMentions(p);
     setPrompt("");
@@ -385,18 +405,30 @@ export default function AssistantPage() {
                         : "bg-[var(--color-surface-3)] text-[var(--color-text-dim)]"}`}>
                       {s.ok === true ? <Check size={9} /> : s.ok === false ? <X size={9} /> : "•"}
                     </span>
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <span className="font-mono">{s.tool}</span>
                       {s.device && <span className="text-[var(--color-text-dim)]"> on {s.device}</span>}
                       {s.error && <div className="text-[var(--color-danger)]">{s.error}</div>}
-                      {s.ok && (s.result as { download_url?: string; name?: string; size?: number } | null)?.download_url && (
-                        <button
-                          onClick={() => saveChatFile(s.result as { download_url: string; name?: string })}
-                          className="btn btn-primary mt-1 !px-3 !py-1.5 text-xs">
-                          <Download size={13} />
-                          {(s.result as { name?: string }).name || "Save file"}
-                        </button>
-                      )}
+                      {s.ok && (s.result as { download_url?: string; name?: string; size?: number } | null)?.download_url && (() => {
+                        const res = s.result as { download_url: string; name?: string; size?: number };
+                        return (
+                          <button
+                            onClick={() => saveChatFile(res)}
+                            title="Save again to your Downloads"
+                            className="mt-1.5 flex w-full items-center gap-2.5 rounded-lg border border-[var(--color-border)] bg-[rgba(0,0,0,0.22)] p-2.5 text-left transition-colors hover:border-[rgba(139,92,246,0.6)]">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[rgba(139,92,246,0.15)] text-[var(--color-accent)]">
+                              <Download size={15} />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[13px] font-medium text-[var(--color-text)]">{res.name || "file"}</span>
+                              <span className="text-[10.5px] text-[var(--color-text-faint)]">
+                                {res.size ? `${formatBytes(res.size)} · ` : ""}downloaded
+                              </span>
+                            </span>
+                            <span className="shrink-0 rounded-md bg-[var(--color-primary)] px-2.5 py-1 text-[11px] font-semibold text-white">Save</span>
+                          </button>
+                        );
+                      })()}
                     </div>
                   </div>
                 ))}
@@ -422,25 +454,38 @@ export default function AssistantPage() {
                   </div>
                   {g.rows.map((it) => {
                     const idx = items.indexOf(it);
+                    const inPrompt = it.kind === "file"
+                      && prompt.toLowerCase().includes(it.ref.toLowerCase());
                     return (
-                      <button
-                        type="button"
+                      <div
                         key={`${it.ref}-${it.path ?? it.device_id ?? ""}`}
-                        onMouseDown={(e) => { e.preventDefault(); pick(it); }}
                         onMouseEnter={() => setSel(idx)}
-                        className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left ${
+                        className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 ${
                           idx === sel ? "bg-[rgba(139,92,246,0.12)]" : ""}`}>
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center">
-                          {it.kind === "device"
-                            ? <Monitor size={15} className="text-[var(--color-text-dim)]" />
-                            : it.kind === "folder"
-                            ? <Folder size={15} className="text-[var(--color-accent)]" />
-                            : <FileIcon name={it.label} isDir={it.isDir} size={15} />}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-sm">{it.label}</span>
-                        {it.kind === "device" && it.status && <StatusDot status={it.status} />}
+                        <button type="button"
+                          onMouseDown={(e) => { e.preventDefault(); pick(it); }}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+                            {it.kind === "device"
+                              ? <Monitor size={15} className="text-[var(--color-text-dim)]" />
+                              : it.kind === "folder"
+                              ? <Folder size={15} className="text-[var(--color-accent)]" />
+                              : <FileIcon name={it.label} isDir={it.isDir} size={15} />}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-sm">{it.label}</span>
+                          {it.kind === "device" && it.status && <StatusDot status={it.status} />}
+                        </button>
                         <span className="shrink-0 truncate text-[11px] text-[var(--color-text-dim)]">{it.hint}</span>
-                      </button>
+                        {it.kind === "file" && (
+                          <button type="button" title="Add to message — keeps the list open"
+                            onMouseDown={(e) => { e.preventDefault(); multiPick(it); }}
+                            className="shrink-0 text-[var(--color-text-faint)] transition-colors hover:text-[var(--color-accent)]">
+                            {inPrompt
+                              ? <CheckSquare size={15} className="text-[var(--color-accent)]" />
+                              : <Square size={15} />}
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
