@@ -337,7 +337,12 @@ export default function AssistantPage() {
   // no cap on devices/folders — a colleague's PCs and shared folders all
   // belong in the list (the panel scrolls); only files stay capped
   const devices = localItems.filter((i) => i.kind === "device");
-  const folders = localItems.filter((i) => i.kind === "folder");
+  // shared roots plus directories found inside them by the search —
+  // dirs land in the Folders group where you'd look for them
+  const folders = [
+    ...localItems.filter((i) => i.kind === "folder"),
+    ...fileItems.filter((i) => i.isDir),
+  ];
   const items = [...devices, ...folders, ...fileItems];
   const open = mention !== null && (items.length > 0 || fileBusy);
 
@@ -843,7 +848,7 @@ export default function AssistantPage() {
               {[
                 { title: "Computers", rows: devices },
                 { title: "Folders", rows: folders },
-                { title: "Files", rows: fileItems },
+                { title: "Files", rows: fileItems.filter((r) => !r.isDir) },
               ].map((g) => g.rows.length > 0 && (
                 <div key={g.title}>
                   <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-dim)]">

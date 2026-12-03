@@ -296,6 +296,29 @@ def test_search_files_accepts_path_scope():
     validate_steps(steps)
 
 
+def test_browse_search_includes_folders():
+    """_browse_search must return matching dirs as is_dir hits."""
+    import asyncio
+    import app.api.files as fapi
+    from app.api.files import _browse_search
+
+    async def fake_dispatch(device_id, tool, args, timeout=30):
+        return {"entries": [
+            {"name": "Adobe", "is_dir": True,
+             "path": r"C:\D\Adobe"},
+            {"name": "AdobeHelp.air", "is_dir": False,
+             "path": r"C:\D\AdobeHelp.air"},
+            {"name": "x.txt", "is_dir": False,
+             "path": r"C:\D\x.txt"},
+        ]}
+
+    fapi.dispatch = fake_dispatch  # type: ignore[assignment]
+    rows = asyncio.run(_browse_search("dev1", r"C:\D", "adob", None))
+    names = {(r["name"], r["is_dir"]) for r in rows}
+    assert ("Adobe", True) in names and ("AdobeHelp.air", False) in names
+    assert ("x.txt", False) not in names
+
+
 def test_guess_query_all_the_pdf_files():
     from app.ai.planner import _guess_query, resolve_mentions
     assert _guess_query("give me the list of all the pdf files inside @Desktop") == "pdf"
