@@ -294,9 +294,10 @@ export default function AssistantPage() {
           `/api/v1/files/search-all?q=${encodeURIComponent(q)}&limit=8`, token);
         const items: MentionItem[] = [];
         const seen = new Set<string>();   // same file via index + live scan
+        // per-device cap so one PC can't crowd out another's files
         for (const d of res.devices) {
           const role = devRole.current[d.device_id];
-          for (const r of d.results.slice(0, 8)) {
+          for (const r of d.results.slice(0, 5)) {
             const key = `${d.device_id}|${r.path ?? r.name}`;
             if (seen.has(key)) continue;
             seen.add(key);
@@ -310,7 +311,7 @@ export default function AssistantPage() {
             });
           }
         }
-        setFileItems(items.slice(0, 8));
+        setFileItems(items.slice(0, 10));
       } catch {
         setFileItems([]);
       } finally {

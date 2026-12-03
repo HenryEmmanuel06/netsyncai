@@ -252,17 +252,16 @@ async def search(
             r for r in results
             if _under_roots(r.get("path", ""), allowed_roots)
         ]
-        if not results and q.strip():
-            # colleague agent's index is stale/empty — live-browse the
-            # granted roots instead (same fallback as search-all)
-            browsed = await asyncio.gather(
-                *[_browse_search(device_id, r["root_path"], q, ext)
-                  for r in allowed_roots[:4]])
-            seen_p: set[str] = set()
-            results = [
-                r for r in (x for group in browsed for x in group)
-                if not (r["path"] in seen_p or seen_p.add(r["path"]))
-            ]
+        # colleague index may lag behind disk — merge a bounded live
+        # browse of the granted roots (same as search-all)
+        browsed = await asyncio.gather(
+            *[_browse_search(device_id, r["root_path"], q, ext)
+              for r in allowed_roots[:4]])
+        seen_p = {r.get("path") for r in results}
+        results += [
+            r for r in (x for group in browsed for x in group)
+            if not (r["path"] in seen_p or seen_p.add(r["path"]))
+        ]
     return SearchResponse(query=q, results=results[:limit])
 
 
