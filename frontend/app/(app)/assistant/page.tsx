@@ -806,7 +806,7 @@ export default function AssistantPage() {
           {histOpen && (
             <Modal title="Chat history" icon={<History size={16} className="text-[var(--color-accent)]" />}
               subtitle="Search, reopen, or clean up past conversations"
-              onClose={() => setHistOpen(false)} wide
+              onClose={() => setHistOpen(false)}
               footer={
                 <div className="flex w-full items-center gap-2">
                   <span className="text-[11px] text-[var(--color-text-faint)]">
@@ -836,8 +836,13 @@ export default function AssistantPage() {
               </div>
               <div className="max-h-[46vh] space-y-1 overflow-y-auto pr-0.5">
                 {convs
-                  .filter((c) => c.messages.length > 0
-                    && (!histQuery || c.title.toLowerCase().includes(histQuery.toLowerCase())))
+                  // match the title, every prompt, and the AI's answers —
+                  // users remember what they ASKED for, not how they phrased it
+                  .filter((c) => c.messages.length > 0 && (!histQuery ||
+                    `${c.title} ${c.messages.map((m) =>
+                      `${m.prompt} ${m.result?.summary ?? ""} ${m.error ?? ""}`)
+                      .join(" ")}`
+                      .toLowerCase().includes(histQuery.toLowerCase())))
                   .map((c) => (
                     <div key={c.id}
                       className={`group flex items-center gap-2 rounded-lg px-2 py-2 transition-colors hover:bg-[var(--color-surface-3)] ${
@@ -881,8 +886,12 @@ export default function AssistantPage() {
                   </div>
                 )}
                 {convs.some((c) => c.messages.length) && histQuery && convs
-                  .filter((c) => c.messages.length > 0
-                    && c.title.toLowerCase().includes(histQuery.toLowerCase())).length === 0 && (
+                  .filter((c) => c.messages.length > 0 &&
+                    `${c.title} ${c.messages.map((m) =>
+                      `${m.prompt} ${m.result?.summary ?? ""} ${m.error ?? ""}`)
+                      .join(" ")}`
+                      .toLowerCase().includes(histQuery.toLowerCase()))
+                  .length === 0 && (
                   <div className="py-8 text-center text-[11px] text-[var(--color-text-dim)]">
                     Nothing matches that search
                   </div>
