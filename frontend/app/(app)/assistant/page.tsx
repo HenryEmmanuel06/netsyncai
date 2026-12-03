@@ -85,6 +85,8 @@ export default function AssistantPage() {
   const [baseItems, setBaseItems] = useState<MentionItem[] | null>(null);
   const [fileItems, setFileItems] = useState<MentionItem[]>([]);
   const [fileBusy, setFileBusy] = useState(false);
+  // files queued via their checkbox — spliced into the prompt on pick/send
+  const [checked, setChecked] = useState<MentionItem[]>([]);
   const devRole = useRef<Record<string, string>>({});
   const itemsLoadedAt = useRef(0);
 
@@ -166,20 +168,26 @@ export default function AssistantPage() {
       setFileBusy(true);
       try {
         const res = await apiFetch<SearchAllResult>(
-          `/api/v1/files/search-all?q=${encodeURIComponent(q)}&limit=6`, token);
+          `/api/v1/files/search-all?q=${encodeURIComponent(q)}&limit=8`, token);
         const items: MentionItem[] = [];
+        const seen = new Set<string>();   // same file via index + live scan
         for (const d of res.devices) {
-          for (const r of d.results.slice(0, 6)) {
+          const role = devRole.current[d.device_id];
+          for (const r of d.results.slice(0, 8)) {
+            const key = `${d.device_id}|${r.path ?? r.name}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
             items.push({
               ref: `@${r.name}`, kind: "file", label: r.name,
-              hint: `on ${d.device_name}`,
+              hint: role && role !== "owner"
+                ? `on ${d.device_name} · ${role}` : `on ${d.device_name}`,
               device_id: d.device_id, device_name: d.device_name,
               path: r.path, isDir: r.is_dir,
-              access: devRole.current[d.device_id] ?? "owner",
+              access: role ?? "owner",
             });
           }
         }
-        setFileItems(items.slice(0, 6));
+        setFileItems(items.slice(0, 8));
       } catch {
         setFileItems([]);
       } finally {
@@ -201,38 +209,33 @@ export default function AssistantPage() {
   const items = [...devices, ...folders, ...fileItems];
   const open = mention !== null && (items.length > 0 || fileBusy);
 
+  function toggleCheck(item: MentionItem) {
+    const has = checked.some((x) => x.ref === item.ref && x.path === item.path);
+    setChecked(has ? checked.filter((x) => !(x.ref === item.ref && x.path === item.path))
+                   : [...checked, item]);
+    setMentions((ms) => has
+      ? ms.filter((m) => !(m.ref === item.ref && m.path === item.path))
+      : [...ms, item]);
+  }
+
   function pick(item: MentionItem) {
     const el = inputRef.current;
     const caret = el?.selectionStart ?? prompt.length;
     const before = prompt.slice(0, mention!.start);
     const after = prompt.slice(caret);
-    const next = `${before}${item.ref} ${after}`;
+    // queued files join the prompt ahead of this pick — "move @f1 @f2 @dest"
+    const queued = checked.filter((c) => !(c.ref === item.ref && c.path === item.path));
+    const refs = [...queued.map((c) => c.ref), item.ref].join(" ");
+    const next = `${before}${refs} ${after}`;
     setPrompt(next);
     setMentions((ms) => [...ms.filter((m) => !(m.ref === item.ref && m.path === item.path)), item]);
+    setChecked([]);
     setMention(null);
     setFileItems([]);
     requestAnimationFrame(() => {
-      const pos = before.length + item.ref.length + 1;
+      const pos = before.length + refs.length + 1;
       el?.focus();
       el?.setSelectionRange(pos, pos);
-    });
-  }
-
-  /** Checkbox on a file row: insert the ref and reopen the mention on a
-   * fresh "@" so several files can be checked without typing @ again.
-   * The bare "@" left behind is stripped on send. */
-  function multiPick(item: MentionItem) {
-    const el = inputRef.current;
-    const caret = el?.selectionStart ?? prompt.length;
-    const before = prompt.slice(0, mention!.start);
-    const after = prompt.slice(caret);
-    setPrompt(`${before}${item.ref} @${after}`);
-    setMentions((ms) => [...ms.filter((m) => !(m.ref === item.ref && m.path === item.path)), item]);
-    const at = before.length + item.ref.length + 1;
-    setMention({ frag: "", start: at });
-    requestAnimationFrame(() => {
-      el?.focus();
-      el?.setSelectionRange(at + 1, at + 1);
     });
   }
 
@@ -271,9 +274,19 @@ export default function AssistantPage() {
 
   async function submit(e: React.FormEvent, confirm = false) {
     e.preventDefault();
-    if (open && items[sel]) return;  // Enter picked a suggestion instead
-    // strip stray "@" left over from checkbox multi-selects
-    const p = prompt.replace(/@(?=[\s,.;:!?]|$)/g, " ").replace(/\s+/g, " ").trim();
+    // (Enter-with-open-panel picks instead — onKeyDown preventDefaults it,
+    // so reaching here always means "send")
+    let p = prompt;
+    if (checked.length) {
+      // splice queued file refs where the @-fragment is (or at the end)
+      const refs = checked.map((c) => c.ref).join(" ");
+      p = mention
+        ? `${prompt.slice(0, mention.start)}${refs} ${prompt.slice(inputRef.current?.selectionStart ?? prompt.length)}`
+        : `${p} ${refs}`;
+      setChecked([]);
+    }
+    // strip stray "@" left over from mid-mention typing
+    p = p.replace(/@(?=[\s,.;:!?]|$)/g, " ").replace(/\s+/g, " ").trim();
     if (!p || !token) return;
     const ms = liveMentions(p);
     setPrompt("");
@@ -454,8 +467,9 @@ export default function AssistantPage() {
                   </div>
                   {g.rows.map((it) => {
                     const idx = items.indexOf(it);
-                    const inPrompt = it.kind === "file"
-                      && prompt.toLowerCase().includes(it.ref.toLowerCase());
+                    const isChecked = it.kind === "file" && (
+                      checked.some((x) => x.ref === it.ref && x.path === it.path)
+                      || prompt.toLowerCase().includes(it.ref.toLowerCase()));
                     return (
                       <div
                         key={`${it.ref}-${it.path ?? it.device_id ?? ""}`}
@@ -477,10 +491,10 @@ export default function AssistantPage() {
                         </button>
                         <span className="shrink-0 truncate text-[11px] text-[var(--color-text-dim)]">{it.hint}</span>
                         {it.kind === "file" && (
-                          <button type="button" title="Add to message — keeps the list open"
-                            onMouseDown={(e) => { e.preventDefault(); multiPick(it); }}
+                          <button type="button" title="Select file — keeps the list open"
+                            onMouseDown={(e) => { e.preventDefault(); toggleCheck(it); }}
                             className="shrink-0 text-[var(--color-text-faint)] transition-colors hover:text-[var(--color-accent)]">
-                            {inPrompt
+                            {isChecked
                               ? <CheckSquare size={15} className="text-[var(--color-accent)]" />
                               : <Square size={15} />}
                           </button>
@@ -495,6 +509,20 @@ export default function AssistantPage() {
                   <Spinner size={11} /> searching files…
                 </div>
               )}
+            </div>
+          )}
+          {checked.length > 0 && (
+            <div className="mb-1.5 flex flex-wrap gap-1.5">
+              {checked.map((c) => (
+                <span key={`${c.ref}-${c.path}`} className="chip">
+                  {c.label}
+                  <button type="button" title="Remove"
+                    onMouseDown={(e) => { e.preventDefault(); toggleCheck(c); }}
+                    className="text-[var(--color-text-dim)] hover:text-[var(--color-danger)]">
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
             </div>
           )}
           <div className="input flex items-center gap-2 !py-2">
