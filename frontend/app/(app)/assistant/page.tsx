@@ -306,7 +306,9 @@ export default function AssistantPage() {
             if (seen.has(key)) continue;
             seen.add(key);
             items.push({
-              ref: `@${r.name}`, kind: "file", label: r.name,
+              ref: `@${r.name}`,
+              kind: r.is_dir ? "folder" : "file",   // dirs are mentionable destinations
+              label: r.name,
               hint: role && role !== "owner"
                 ? `on ${d.device_name} · ${role}` : `on ${d.device_name}`,
               device_id: d.device_id, device_name: d.device_name,

@@ -207,6 +207,13 @@ async def _browse_search(device_id: str, root: str, q: str,
             if e.get("is_dir"):
                 if depth < 3 and e.get("path"):
                     pending.append((e["path"], depth + 1))
+                if ql in name:      # matching folders are mentionable too
+                    out.append({
+                        "name": e["name"],
+                        "path": e.get("path") or f"{d}\\{e['name']}",
+                        "is_dir": True, "size": None,
+                        "mtime": e.get("mtime"),
+                    })
                 continue
             if want_ext and not name.endswith(want_ext):
                 continue
