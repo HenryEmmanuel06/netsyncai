@@ -848,7 +848,7 @@ export default function AssistantPage() {
                 { title: "Computers", rows: devices },
                 { title: "Folders", rows: folders },
                 { title: "Files", rows: fileItems.filter((r) =>
-                    !r.isDir && matchRef(r, mention.frag)) },
+                    !r.isDir && (!frag || r.label.toLowerCase().includes(frag))) },
               ].map((g) => g.rows.length > 0 && (
                 <div key={g.title}>
                   <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-dim)]">
