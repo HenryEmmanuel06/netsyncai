@@ -30,7 +30,7 @@ NetSync AI has three deployable parts: **frontend** (Vercel), **cloud backend**
    | `DEVICE_STORE` | `supabase` |
    | `CORS_ORIGINS` | `["https://<your-app>.vercel.app"]` |
    | `GEMINI_API_KEY` | your Gemini key (AI features) |
-   | `GEMINI_MODEL` | `gemini-2.0-flash-lite` |
+   | `GEMINI_MODEL` | `gemini-3.5-flash-lite` |
 
    (`render.yaml` in the repo root encodes this — use **New → Blueprint**
    instead if you prefer.)

@@ -31,7 +31,7 @@ class Settings(BaseSettings):
 
     # AI (Phase 5)
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.0-flash-lite"
+    gemini_model: str = "gemini-3.5-flash-lite"
 
 
 settings = Settings()

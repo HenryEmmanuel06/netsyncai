@@ -181,12 +181,19 @@ async def generate_plan(
     try:
         async with httpx.AsyncClient(timeout=30) as client:
             r = await client.post(url, json=body)
+            # free-tier 503/429 spikes are transient — one retry smooths them
+            if r.status_code in (429, 503):
+                import asyncio
+                await asyncio.sleep(2)
+                r = await client.post(url, json=body)
             r.raise_for_status()
             data = r.json()
     except httpx.HTTPStatusError as exc:
-        hint = (" — check GEMINI_API_KEY: it must be an AI Studio key "
-                "starting with 'AIza' (aistudio.google.com/apikey), not an "
-                "OAuth token") if exc.response.status_code in (400, 403, 404) else ""
+        hint = (" — check GEMINI_API_KEY/GEMINI_MODEL: the key must be an "
+                "AI Studio key (aistudio.google.com/apikey) and the model a "
+                "current Gemini id (e.g. gemini-3.5-flash-lite — retired "
+                "model names 404)"
+                ) if exc.response.status_code in (400, 403, 404) else ""
         raise PlanError(f"gemini request failed: {exc}{hint}") from exc
     except httpx.HTTPError as exc:
         raise PlanError(f"gemini request failed: {exc}") from exc
