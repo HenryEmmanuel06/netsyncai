@@ -227,3 +227,72 @@ def test_scope_to_grants_filters_results():
         {"path": r"C:\private\b.txt"},
     ]}, "search_files", roots)
     assert [r["path"] for r in out["results"]] == [r"C:\shared\docs\a.txt"]
+
+
+def test_resolve_mentions_fills_missing_path():
+    """Model dropped the path arg — the @file mention already knows it."""
+    from app.ai.planner import resolve_mentions
+    steps = [PlanStep(tool="download_file", args={})]
+    resolve_mentions(steps, [
+        {"ref": "@HENRY EBONG 2.pdf", "kind": "file",
+         "device_name": "PC", "path": r"C:\docs\HENRY EBONG 2.pdf",
+         "access": "viewer"},
+    ])
+    assert steps[0].args["path"] == r"C:\docs\HENRY EBONG 2.pdf"
+    assert steps[0].device == "PC"          # device filled too
+    validate_steps(steps)                   # now passes required-arg check
+
+
+def test_resolve_mentions_copy_dst_from_folder():
+    """'copy @a.pdf to @Docs' → dst = folder + file name."""
+    from app.ai.planner import resolve_mentions
+    steps = [PlanStep(tool="copy_file", args={})]
+    resolve_mentions(steps, [
+        {"ref": "@a.pdf", "kind": "file", "device_name": "PC",
+         "path": r"C:\in\a.pdf", "access": "owner"},
+        {"ref": "@Docs", "kind": "folder", "device_name": "PC",
+         "path": r"C:\out\Docs", "access": "editor"},
+    ])
+    assert steps[0].args["src"] == r"C:\in\a.pdf"
+    assert steps[0].args["dst"] == r"C:\out\Docs\a.pdf"
+
+
+def test_resolve_mentions_ambiguous_stays_missing():
+    """Two file mentions → we can't guess which one the model meant."""
+    from app.ai.planner import resolve_mentions
+    steps = [PlanStep(tool="download_file", args={})]
+    resolve_mentions(steps, [
+        {"ref": "@a.pdf", "kind": "file", "path": r"C:\a.pdf"},
+        {"ref": "@b.pdf", "kind": "file", "path": r"C:\b.pdf"},
+    ])
+    assert "path" not in steps[0].args
+    with pytest.raises(PlanError, match="missing"):
+        validate_steps(steps)
+
+
+@pytest.mark.asyncio
+async def test_missing_path_recovered_from_mention(
+    client, auth_headers, monkeypatch
+):
+    """End to end: a path-less download step is healed by the mention and
+    reaches dispatch (offline device → offline error, not 'missing')."""
+    async def fake_plan(prompt, devices, colleagues=None, mentions=None):
+        from app.ai.planner import resolve_mentions
+        steps = [PlanStep(device="PC", tool="download_file", args={})]
+        resolve_mentions(steps, mentions or [])
+        return Plan(steps=steps)
+
+    monkeypatch.setattr("app.api.ai.generate_plan", fake_plan)
+    await client.post("/api/v1/devices", json={"name": "PC"},
+                      headers=auth_headers)
+    r = await client.post("/api/v1/ai/task",
+                          json={"prompt": "download @HENRY EBONG 2.pdf",
+                                "mentions": [
+                                    {"ref": "@HENRY EBONG 2.pdf",
+                                     "kind": "file", "device_name": "PC",
+                                     "path": r"C:\docs\HENRY EBONG 2.pdf",
+                                     "access": "owner"}]},
+                          headers=auth_headers)
+    step = r.json()["steps"][0]
+    assert step["args"]["path"] == r"C:\docs\HENRY EBONG 2.pdf"
+    assert "missing" not in (step["error"] or "")

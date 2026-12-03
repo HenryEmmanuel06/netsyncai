@@ -112,7 +112,9 @@ Rules:
 - If the request is ambiguous, produce a single get_device_status or
   browse_folder step to gather info rather than guessing destructive ops.
 - Never invent absolute paths the user didn't give; prefer search_files
-  first when the exact path is unknown.
+  first when the exact path is unknown. When a @mention carries a path,
+  copy it verbatim into the arg — a step missing its required arg is
+  invalid output.
 - Output ONLY the JSON plan."""
 
 
@@ -204,8 +206,44 @@ async def generate_plan(
     except (KeyError, IndexError, ValidationError, ValueError) as exc:
         raise PlanError(f"invalid plan from model: {exc}") from exc
 
+    resolve_mentions(plan.steps, mentions or [])
     validate_steps(plan.steps)
     return plan
+
+
+PATH_ARG_TOOLS = {
+    "browse_folder", "download_file", "rename_file",
+    "delete_file", "create_folder",
+}
+
+
+def resolve_mentions(steps: list[PlanStep], mentions: list[dict]) -> None:
+    """Fill path-like args the model left out from the caller's resolved
+    @-mentions — the mention already knows the real absolute path, the
+    model only had to say which ref it meant. Also fills a blank device
+    from the mention's computer."""
+    files = [m for m in mentions if m.get("kind") == "file" and m.get("path")]
+    folders = [m for m in mentions if m.get("kind") == "folder" and m.get("path")]
+    f = files[0] if len(files) == 1 else None
+    d = folders[0] if len(folders) == 1 else None
+
+    for s in steps:
+        used: dict | None = None
+        if s.tool in PATH_ARG_TOOLS and "path" not in s.args:
+            used = f or d
+            if used:
+                s.args["path"] = used["path"]
+        elif s.tool in ("move_file", "copy_file"):
+            if "src" not in s.args and f:
+                s.args["src"], used = f["path"], f
+            if "dst" not in s.args and d and s.args.get("src"):
+                name = s.args["src"].replace("/", "\\").rstrip("\\").split("\\")[-1]
+                s.args["dst"] = d["path"].rstrip("\\/") + "\\" + name
+                used = used or d
+        if not s.device:
+            m = used or (mentions[0] if len(mentions) == 1 else None)
+            if m and m.get("device_name"):
+                s.device = m["device_name"]
 
 
 def validate_steps(steps: list[PlanStep]) -> None:
