@@ -117,7 +117,11 @@ Available tools and required args:
 - get_device_status {} — sync/session status on a device
 
 Rules:
-- "device" is the target device NAME; it will be resolved to an id.
+- "device" is the target device NAME and nothing else — just the name
+  ("uche"), never a sentence, reasoning, or explanation in that field.
+- A colleague device mention (@uche) covers EVERY folder that device
+  shares with the caller — a file op on it searches all of them; do not
+  add a path arg to limit it to one folder.
 - The user can point at things with @name — the "Mentions" section lists
   what each @ref actually is (device name, absolute path, and the caller's
   access: owner / viewer / editor / manager). Use those exact names and

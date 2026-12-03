@@ -345,6 +345,16 @@ def test_guess_query_all_the_pdf_files():
     validate_steps(steps)
 
 
+def test_match_device_reasoning_blob():
+    """'uches laptop name is uche which is correct…' still finds uche."""
+    from app.api.ai import _match_device
+    blob = ("uches laptop name is uche which is correct here since the "
+            "mention is @uche which maps to device uche and path is "
+            "C:\\Users\\USER\\Videos or search from root")
+    did, n = _match_device({"uche": "d1", "henry (2)": "d2"}, blob)
+    assert did == "d1"
+
+
 def test_guess_query_all_the_pdf_on_device():
     from app.ai.planner import _guess_query, resolve_mentions
     q = _guess_query(

@@ -81,7 +81,19 @@ def _match_device(by_name: dict[str, str], name: str) -> tuple[str | None, int]:
     if low in by_name:
         return by_name[low], 1
     hits = [did for n, did in by_name.items() if low and (low in n or n.startswith(low))]
-    return (hits[0], 1) if len(hits) == 1 else (None, len(hits))
+    if len(hits) == 1:
+        return hits[0], 1
+    # the model sometimes dumps its reasoning into `device` —
+    # "uches laptop name is uche which is correct since…" — pick the
+    # first device name that appears as a word inside the text
+    best: tuple[int, str] | None = None
+    for n, did in by_name.items():
+        m = re.search(rf"\b{re.escape(n)}\b", low)
+        if m and (best is None or m.start() < best[0]):
+            best = (m.start(), did)
+    if best:
+        return best[1], 1
+    return None, len(hits)
 
 
 def _resolve_refs(args: dict, done: list[PlanStepOut]) -> dict:
