@@ -1,0 +1,4 @@
+# Shell launchers must keep LF — a CRLF shebang (#/bin/bash\r) breaks
+# them on macOS, and the bundle is built on a Windows dev box.
+*.command text eol=lf
+*.sh text eol=lf

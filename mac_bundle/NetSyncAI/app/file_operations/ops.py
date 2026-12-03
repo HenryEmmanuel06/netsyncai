@@ -1,0 +1,526 @@
+"""Remote file-operation handlers — the agent's local command engine.
+
+Every remote command lands here. The agent is the FINAL authority:
+- paths must resolve under a registered root (PathSecurityError otherwise)
+- the containing folder's `access` level decides read vs write ops
+- destructive ops are denied outright on read-only folders
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import logging
+import os
+import platform
+import shutil
+import sqlite3
+import tempfile
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Awaitable, Callable
+
+from indexing.indexer import (
+    index_folder, live_search_files, match_tier, search_files,
+)
+from security.paths import AllowedRoots, PathSecurityError
+
+log = logging.getLogger("netsync.ops")
+
+READ_OPS = {"browse_folder", "search_files", "download_file"}
+WRITE_OPS = {
+    "rename_file", "move_file", "copy_file", "delete_file",
+    "create_folder", "send_file",
+}
+
+CHUNK = 64 * 1024
+PARTIAL_DIR = ".netsync-partial"
+
+
+class OpDenied(Exception):
+    """Permission or path denial — reported to the coordinator as a failed
+    command result, never as a crash."""
+
+
+@dataclass
+class IncomingTransfer:
+    transfer_id: str
+    queue: asyncio.Queue = field(default_factory=asyncio.Queue)
+    dest: Path | None = None
+    # progress metadata for the dashboard Transfers page
+    name: str = ""
+    size: int = 0
+    received: int = 0
+    rel_path: str = ""
+    direction: str = "in"          # in = arriving on this PC, out = sending
+    meta: dict = field(default_factory=dict)
+
+
+class AgentContext:
+    """Per-connection state shared by all op handlers."""
+
+    def __init__(self, conn: sqlite3.Connection, send: Callable[[str], Awaitable[None]]):
+        self.conn = conn
+        self.send = send
+        self.incoming: dict[str, IncomingTransfer] = {}
+        self.recent_transfers: list[dict] = []   # finished rows for the UI
+        self.indexing: set[int] = set()          # folder ids being indexed
+        self.index_progress: dict[int, dict] = {}  # id → {done, total}
+        self.background: set[asyncio.Task] = set()
+        db_file = conn.execute("PRAGMA database_list").fetchone()["file"]
+        self.data_dir = Path(db_file).parent if db_file else None
+
+    def roots_for(self, write: bool) -> AllowedRoots:
+        """Allowed roots = registered folders with sufficient access."""
+        level = ("read", "readwrite") if not write else ("readwrite",)
+        rows = self.conn.execute(
+            f"SELECT path FROM indexed_folders WHERE access IN ({','.join('?'*len(level))})",
+            level,
+        ).fetchall()
+        roots = AllowedRoots()
+        for r in rows:
+            try:
+                roots.add(r["path"])
+            except PathSecurityError:
+                continue
+        return roots
+
+    def check_path(self, raw: str, write: bool = False) -> Path:
+        roots = self.roots_for(write)
+        try:
+            return roots.safe_resolve(raw)
+        except PathSecurityError as exc:
+            if write:
+                try:
+                    self.roots_for(write=False).safe_resolve(raw)
+                except PathSecurityError:
+                    pass
+                else:
+                    raise OpDenied(
+                        "this folder is shared read-only — the owner must set "
+                        "it to Full access before you can change things inside"
+                    ) from exc
+            raise OpDenied(str(exc)) from exc
+
+    def transfer_state(self, transfer_id: str) -> IncomingTransfer:
+        return self.incoming.setdefault(
+            transfer_id, IncomingTransfer(transfer_id)
+        )
+
+    def note_transfer(self, st: IncomingTransfer, ok: bool) -> None:
+        """Move a finished transfer to the recent list the dashboard polls."""
+        self.recent_transfers.append({
+            "id": st.transfer_id, "name": st.name, "size": st.size,
+            "received": st.received, "direction": st.direction,
+            "rel_path": st.rel_path,
+            "dest": str(st.dest) if st.dest else "",
+            "session_id": (st.meta or {}).get("session_id", ""),
+            "done": True, "ok": ok,
+        })
+        del self.recent_transfers[:-25]
+        self.incoming.pop(st.transfer_id, None)
+
+
+# ── read ops ─────────────────────────────────────────────────────────────────
+
+async def op_browse_folder(ctx: AgentContext, args: dict) -> dict:
+    path = args.get("path", "")
+    if not path:
+        rows = ctx.conn.execute(
+            "SELECT id, path, label, access FROM indexed_folders WHERE access != 'none'"
+        ).fetchall()
+        return {
+            "roots": [
+                {"id": r["id"], "path": r["path"], "label": r["label"], "access": r["access"]}
+                for r in rows
+            ],
+            "entries": [],
+        }
+    target = ctx.check_path(path)
+    if target.is_file():
+        st = target.stat()
+        return {"path": str(target), "entries": [{
+            "name": target.name, "rel_path": str(target), "path": str(target),
+            "size": st.st_size, "mtime": st.st_mtime, "is_dir": False,
+            "ext": target.suffix.lower(),
+        }]}
+    if not target.is_dir():
+        raise OpDenied("not a directory")
+    entries = []
+    for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+        try:
+            st = child.stat()
+        except OSError:
+            continue
+        entries.append({
+            "name": child.name,
+            "path": str(child),
+            "rel_path": str(child),
+            "is_dir": child.is_dir(),
+            "ext": child.suffix.lower() if child.is_file() else None,
+            "size": None if child.is_dir() else st.st_size,
+            "mtime": st.st_mtime,
+        })
+    return {"entries": entries, "roots": None}
+
+
+async def op_search_files(ctx: AgentContext, args: dict) -> dict:
+    query = args.get("query", "")
+    ext = args.get("ext")
+    limit = args.get("limit", 50)
+    hits = search_files(ctx.conn, query, ext=ext, limit=limit)
+    q = query.strip().lower()
+    if not q:
+        return {"results": hits}
+    # the index only refreshes periodically — merge a live disk scan so a
+    # file just dropped or uploaded into a share is searchable right away
+    seen = {os.path.normcase(r["path"]) for r in hits}
+    for r in live_search_files(ctx.conn, query, ext=ext):
+        if os.path.normcase(r["path"]) not in seen:
+            seen.add(os.path.normcase(r["path"]))
+            hits.append(r)
+
+    def _key(r: dict):
+        t = match_tier(r["name"], r["rel_path"], r["ext"], q)
+        return (2 if t is None else t, len(r["name"]), r["name"].lower())
+
+    hits.sort(key=_key)
+    return {"results": hits[:limit]}
+
+
+def _zip_dir(root: Path, dest: Path) -> None:
+    """Zip a directory for transfer. The top folder is included in the
+    archive names; hidden/partial artefacts are skipped."""
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [
+                d for d in dirnames
+                if d != PARTIAL_DIR and not d.startswith(("$", "."))
+            ]
+            for fn in filenames:
+                if fn.startswith(("$", ".")):
+                    continue
+                full = Path(dirpath) / fn
+                try:
+                    z.write(full, full.relative_to(root.parent))
+                except OSError:
+                    continue
+
+
+async def _transferable_source(ctx: AgentContext, transfer_id: str, path: Path):
+    """Resolve a file/folder for sending — folders become a zip in the data
+    dir. Returns (src_file, download_name, tmp_zip_or_None)."""
+    src, name, tmp = path, path.name, None
+    if path.is_dir():
+        base = ctx.data_dir if ctx.data_dir and ctx.data_dir.is_dir() \
+            else Path(tempfile.gettempdir())
+        tmp = base / f".netsync-{transfer_id}.zip"
+        try:
+            await asyncio.to_thread(_zip_dir, path, tmp)
+        except Exception as exc:
+            tmp.unlink(missing_ok=True)
+            raise OpDenied(f"could not zip folder: {exc}") from exc
+        src, name = tmp, f"{path.name}.zip"
+    if not src.is_file():
+        raise OpDenied("not a file or folder")
+    return src, name, tmp
+
+
+async def op_download_file(ctx: AgentContext, args: dict) -> dict:
+    from protocol import Envelope, MessageType, TransferBegin, TransferChunk, TransferEnd
+
+    transfer_id = args["transfer_id"]
+    path = ctx.check_path(args["path"])
+    src, name, tmp = await _transferable_source(ctx, transfer_id, path)
+
+    try:
+        # pre-hash so BEGIN announces the real digest (verified by receiver)
+        size = src.stat().st_size
+        h = hashlib.sha256()
+        with src.open("rb") as f:
+            for chunk in iter(lambda: f.read(CHUNK), b""):
+                h.update(chunk)
+        digest = h.hexdigest()
+
+        meta = {}
+        if args.get("dest_device"):
+            # agent→agent through the cloud relay: the coordinator forwards
+            # every chunk of this transfer straight to the named device
+            meta["dest_device"] = args["dest_device"]
+        await ctx.send(Envelope(
+            type=MessageType.TRANSFER_BEGIN,
+            payload=TransferBegin(
+                transfer_id=transfer_id, direction="pull",
+                name=name, size=size, sha256=digest, meta=meta,
+            ).model_dump(),
+        ).model_dump_json())
+
+        seq = 0
+        with src.open("rb") as f:
+            while chunk := f.read(CHUNK):
+                await ctx.send(Envelope(
+                    type=MessageType.TRANSFER_CHUNK,
+                    payload=TransferChunk(
+                        transfer_id=transfer_id, seq=seq,
+                        data=base64.b64encode(chunk).decode(),
+                    ).model_dump(),
+                ).model_dump_json())
+                seq += 1
+        await ctx.send(Envelope(
+            type=MessageType.TRANSFER_END,
+            payload=TransferEnd(transfer_id=transfer_id, seq=seq, sha256=digest).model_dump(),
+        ).model_dump_json())
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+    return {"transfer_id": transfer_id, "size": size, "sha256": digest}
+
+
+# ── write ops ────────────────────────────────────────────────────────────────
+
+async def op_rename_file(ctx: AgentContext, args: dict) -> dict:
+    src = ctx.check_path(args["path"], write=True)
+    new_name = args["new_name"]
+    if "/" in new_name or "\\" in new_name or new_name in (".", ".."):
+        raise OpDenied("invalid new_name")
+    dst = src.with_name(new_name)
+    if not src.exists():
+        raise OpDenied("source does not exist")
+    os.rename(src, dst)
+    _update_index_path(ctx, src, dst)
+    return {"renamed": str(dst)}
+
+
+async def op_move_file(ctx: AgentContext, args: dict) -> dict:
+    src = ctx.check_path(args["src"], write=True)
+    dst = ctx.check_path(args["dst"], write=True)
+    if dst.is_dir():
+        dst = dst / src.name
+    shutil.move(str(src), str(dst))
+    _update_index_path(ctx, src, dst)
+    return {"moved": str(dst)}
+
+
+async def op_copy_file(ctx: AgentContext, args: dict) -> dict:
+    src = ctx.check_path(args["src"], write=True)
+    dst = ctx.check_path(args["dst"], write=True)
+    if dst.is_dir():
+        dst = dst / src.name
+    if src.is_dir():
+        shutil.copytree(src, dst)
+    else:
+        shutil.copy2(src, dst)
+    return {"copied": str(dst)}
+
+
+async def op_delete_file(ctx: AgentContext, args: dict) -> dict:
+    target = ctx.check_path(args["path"], write=True)
+    if target.is_dir():
+        target.rmdir()  # empty dirs only — no recursive delete remotely
+    else:
+        target.unlink()
+    ctx.conn.execute(
+        "UPDATE files SET deleted = 1 WHERE rel_path = ? OR name = ?",
+        (str(target), target.name),
+    )
+    ctx.conn.commit()
+    return {"deleted": str(target)}
+
+
+async def op_create_folder(ctx: AgentContext, args: dict) -> dict:
+    target = ctx.check_path(args["path"], write=True)
+    target.mkdir(parents=True, exist_ok=True)
+    return {"created": str(target)}
+
+
+async def op_send_file(ctx: AgentContext, args: dict) -> dict:
+    """Receive a push transfer: dest path + chunks via incoming queue."""
+    if args.get("to_downloads"):
+        # owner-initiated "save to this PC" — the destination is the machine's
+        # own Downloads folder, which is not necessarily an indexed root. The
+        # backend only sets this flag for owner-to-own-device transfers.
+        from networking.lan import downloads_dir
+        dest = downloads_dir() / (Path(args.get("name") or "").name or "download")
+    else:
+        dest = ctx.check_path(args["path"], write=True)
+        if dest.is_dir():
+            dest = dest / (Path(args.get("name") or "").name or "upload")
+    transfer_id = args["transfer_id"]
+    state = ctx.transfer_state(transfer_id)
+    state.dest = dest
+    state.name = args.get("name", "")
+    state.direction = "in"
+
+    tmp_dir = dest.parent / PARTIAL_DIR
+    tmp_dir.mkdir(exist_ok=True)
+    tmp = tmp_dir / f"{transfer_id}.part"
+
+    h = hashlib.sha256()
+    received_end: dict | None = None
+    try:
+        with tmp.open("wb") as f:
+            while True:
+                env = await asyncio.wait_for(state.queue.get(), timeout=300)
+                if env.type.value == "transfer.chunk":
+                    data = base64.b64decode(env.payload["data"])
+                    h.update(data)
+                    f.write(data)
+                elif env.type.value == "transfer.end":
+                    received_end = env.payload
+                    break
+                elif env.type.value == "transfer.abort":
+                    raise OpDenied("transfer aborted by sender")
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        ctx.note_transfer(state, ok=False)
+        raise
+
+    if h.hexdigest() != received_end["sha256"]:
+        tmp.unlink(missing_ok=True)
+        ctx.note_transfer(state, ok=False)
+        raise OpDenied("sha256 mismatch — transfer corrupted")
+
+    # collision handling: don't silently overwrite — unless the caller
+    # asked for a replace (upload `overwrite=1`), which keeps the old name
+    final = dest
+    if args.get("overwrite"):
+        os.replace(tmp, final)
+    else:
+        n = 1
+        while final.exists():
+            final = dest.with_name(f"{dest.stem} ({n}){dest.suffix}")
+            n += 1
+        os.replace(tmp, final)
+    ctx.note_transfer(state, ok=True)
+    return {"written": str(final), "size": final.stat().st_size, "sha256": h.hexdigest()}
+
+
+def _soffice() -> str | None:
+    from conversion.converter import find_soffice
+    return find_soffice()
+
+
+async def op_sys_info(ctx: AgentContext, args: dict) -> dict:
+    """Local hardware/software facts for the dashboard — disk free per
+    indexed drive, agent version, whether LibreOffice is available."""
+    from agent_config import AGENT_VERSION
+    drives: dict[str, dict] = {}
+    for row in ctx.conn.execute(
+            "SELECT path FROM indexed_folders WHERE access != 'none'").fetchall():
+        drive = (Path(row["path"]).anchor or row["path"])[:3] or row["path"]
+        try:
+            du = shutil.disk_usage(drive if drive else "/")
+        except OSError:
+            continue
+        drives[drive] = {"drive": drive, "total": du.total, "free": du.free}
+    return {
+        "platform": platform.system(),
+        "agent_version": AGENT_VERSION,
+        "drives": sorted(drives.values(), key=lambda d: d["drive"]),
+        "libreoffice": _soffice() is not None,
+    }
+
+
+async def op_convert_document(ctx: AgentContext, args: dict) -> dict:
+    """Convert a file to another format next to the original (agent-side —
+    the file never leaves the machine). Images use Pillow; documents and
+    PDFs use LibreOffice headless. Never overwrites an existing file."""
+    from conversion.converter import (
+        IMAGE_EXTS, ConversionError, convert_image, convert_with_soffice,
+        ext_of, targets_for, unique_dest,
+    )
+
+    src = ctx.check_path(args["path"], write=True)
+    if not src.is_file():
+        raise OpDenied("not a file")
+    to = str(args.get("to") or "pdf").lower().lstrip(".")
+    allowed = targets_for(src)
+    # unknown source types still get the historical "anything → pdf" path
+    if to not in allowed and not (to == "pdf" and not allowed):
+        raise OpDenied(f"can't convert .{ext_of(src) or '?'} to .{to}")
+    dest = unique_dest(src.parent, src.stem, to)
+    try:
+        if ext_of(src) in IMAGE_EXTS:
+            try:
+                await asyncio.to_thread(convert_image, src, to, dest)
+            except Exception as exc:
+                dest.unlink(missing_ok=True)
+                raise OpDenied(f"conversion failed: {exc}") from exc
+        else:
+            exe = _soffice()
+            if not exe:
+                raise OpDenied("LibreOffice is not installed on this computer — "
+                               "install it (free, libreoffice.org) to convert documents")
+            await convert_with_soffice(exe, src, to, dest)
+    except ConversionError as exc:
+        raise OpDenied(str(exc)) from exc
+    return {"created": str(dest), "name": dest.name, "size": dest.stat().st_size}
+
+
+# ── LAN-direct transfers ─────────────────────────────────────────────────────
+
+async def op_lan_receive(ctx: AgentContext, args: dict) -> dict:
+    """Register a single-use receive token for an inbound LAN push. The
+    cloud issues the token to both agents; without it a random LAN peer
+    cannot drop files on this machine."""
+    lan = getattr(ctx, "lan", None)
+    if lan is None or lan.port is None:
+        raise OpDenied("LAN listener unavailable on this machine")
+    # the receiver's WSS send is captured so progress can reach the cloud
+    lan.expect(args["transfer_id"], args["token"], send=ctx.send)
+    return {"port": lan.port, "ok": True}
+
+
+async def op_lan_push(ctx: AgentContext, args: dict) -> dict:
+    """Push a local file/folder straight to a nearby agent over the LAN —
+    the bytes never touch the internet."""
+    from networking.lan import push_file
+
+    transfer_id = args["transfer_id"]
+    path = ctx.check_path(args["path"])
+    src, name, tmp = await _transferable_source(ctx, transfer_id, path)
+    hosts = [h for h in args.get("hosts") or [] if isinstance(h, str) and h]
+    if not hosts:
+        raise OpDenied("no receiver address")
+    try:
+        result = await push_file(
+            hosts, int(args["port"]), args["token"], transfer_id, src,
+        )
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+    st = ctx.transfer_state(transfer_id)
+    st.name = name
+    st.size = result["sent"]
+    st.received = result["sent"]
+    st.direction = "out"
+    st.dest = Path(result.get("written", "") or "")
+    ctx.note_transfer(st, ok=True)
+    return {"sent": result["sent"], "sha256": result["sha256"], "name": name}
+
+
+def _update_index_path(ctx: AgentContext, old: Path, new: Path) -> None:
+    ctx.conn.execute(
+        "UPDATE files SET rel_path = ?, name = ? WHERE name = ? AND deleted = 0",
+        (str(new), new.name, old.name),
+    )
+    ctx.conn.commit()
+
+
+HANDLERS: dict[str, Callable[[AgentContext, dict], Awaitable[dict]]] = {
+    "browse_folder": op_browse_folder,
+    "search_files": op_search_files,
+    "download_file": op_download_file,
+    "rename_file": op_rename_file,
+    "move_file": op_move_file,
+    "copy_file": op_copy_file,
+    "delete_file": op_delete_file,
+    "create_folder": op_create_folder,
+    "send_file": op_send_file,
+    "sys_info": op_sys_info,
+    "convert_document": op_convert_document,
+    "lan_receive": op_lan_receive,
+    "lan_push": op_lan_push,
+}
