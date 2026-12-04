@@ -57,16 +57,16 @@ export function ClipboardFab() {
   const canWrite = access !== "viewer";
   const ownerQs = viewing ? `?owner=${viewing.id}` : "";
 
-  const loadItems = useCallback(async () => {
+  const loadItems = useCallback(async (bg = false) => {
     if (!token) return;
-    setItems(null);
+    if (!bg) setItems(null);   // silent on background polls — no flash
     try {
       const r = await apiFetch<{ items: Clip[]; access?: string }>(
         `/api/v1/clipboard${ownerQs}`, token);
       setItems(r.items);
       if (r.access) setAccess(r.access);
     } catch {
-      setItems([]);
+      if (!bg) setItems([]);
     }
   }, [token, ownerQs]);
 
@@ -87,6 +87,19 @@ export function ClipboardFab() {
 
   // switching into a shared clipboard reloads items scoped to that owner
   useEffect(() => { if (open) loadItems(); }, [viewing?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // live-ish updates: poll while the panel is open so a colleague's
+  // edits appear without reopening — paused while you're mid-edit,
+  // composing or a row op is in flight so state doesn't vanish
+  useEffect(() => {
+    if (!open) return;
+    const t = setInterval(() => {
+      if (editId || saving || busyId) return;
+      loadItems(true);
+      loadShares();
+    }, 4000);
+    return () => clearInterval(t);
+  }, [open, editId, saving, busyId, loadItems, loadShares]);
 
   async function add() {
     const text = draft.trim();
