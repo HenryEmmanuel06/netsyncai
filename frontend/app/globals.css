@@ -215,12 +215,14 @@ html, body {
 .input::placeholder { color: var(--color-text-faint); }
 
 /* iOS Safari auto-zooms any focused input under 16px — force inputs to
-   16px on touch devices so typing never zooms the page. !important beats
-   per-element !text-* utilities (they still apply on desktop), which
-   keeps the compact 0.85rem look where zoom isn't a risk */
+   16px on touch devices so typing never zooms the page. The [class]
+   variants give class-level specificity so !text-* utilities can't
+   shrink them back below the threshold (they still apply on desktop). */
 @media (pointer: coarse) {
   .input, .chat-editor,
-  input, textarea, select, [contenteditable="true"] {
+  input, textarea, select, [contenteditable="true"],
+  input[class], textarea[class], select[class],
+  [contenteditable="true"][class] {
     font-size: 16px !important;
   }
 }
