@@ -359,24 +359,55 @@ class SupabaseDeviceStore:
             r.raise_for_status()
         return await self.get_preferences(user_id)
 
-    async def get_clipboard(self, user_id: str) -> dict | None:
+    async def list_clipboard(self, user_id: str) -> list[dict]:
         r = await self._client.get(
             "/shared_clipboard",
             params={"user_id": f"eq.{user_id}",
-                    "select": "content,updated_at"},
+                    "select": "id,content,pinned,created_at,updated_at",
+                    "order": "pinned.desc,updated_at.desc", "limit": "200"},
         )
+        r.raise_for_status()
+        return r.json()
+
+    async def create_clipboard_item(self, user_id: str, content: str) -> dict:
+        r = await self._client.post(
+            "/shared_clipboard",
+            json={"user_id": user_id, "content": content},
+            headers={"Prefer": "return=representation"},
+        )
+        r.raise_for_status()
+        body = r.json()
+        return body[0] if isinstance(body, list) else body
+
+    async def update_clipboard_item(
+        self, user_id: str, item_id: str, fields: dict) -> dict | None:
+        allowed = {k: v for k, v in fields.items()
+                   if k in ("content", "pinned")}
+        if not allowed:
+            return await self._clip_item(user_id, item_id)
+        r = await self._client.patch(
+            "/shared_clipboard",
+            params={"id": f"eq.{item_id}", "user_id": f"eq.{user_id}"},
+            json=allowed, headers={"Prefer": "return=representation"})
         r.raise_for_status()
         rows = r.json()
         return rows[0] if rows else None
 
-    async def set_clipboard(self, user_id: str, content: str) -> dict:
-        r = await self._client.post(
+    async def _clip_item(self, user_id: str, item_id: str) -> dict | None:
+        r = await self._client.get(
             "/shared_clipboard",
-            json={"user_id": user_id, "content": content},
-            headers={"Prefer": "resolution=merge-duplicates,return=representation"},
-        )
+            params={"id": f"eq.{item_id}", "user_id": f"eq.{user_id}",
+                    "select": "id,content,pinned,created_at,updated_at"})
         r.raise_for_status()
-        return r.json()[0] if isinstance(r.json(), list) else r.json()
+        rows = r.json()
+        return rows[0] if rows else None
+
+    async def delete_clipboard_item(self, user_id: str, item_id: str) -> bool:
+        r = await self._client.delete(
+            "/shared_clipboard",
+            params={"id": f"eq.{item_id}", "user_id": f"eq.{user_id}"})
+        r.raise_for_status()
+        return True
 
     async def verify_device_credential(self, device_id: str, credential: str) -> bool:
         r = await self._client.get(

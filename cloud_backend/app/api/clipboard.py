@@ -1,13 +1,14 @@
-"""Shared clipboard — one live slot per user across all their devices.
+"""Shared clipboard — a cross-device snippet history per user.
 
-Paste on the desktop, copy on the phone (or vice-versa): the slot is a
-single row keyed by user_id, overwritten on every save.
+Paste on the desktop, copy on the phone: items are a list (newest or
+pinned first), each editable, pinnable, deletable.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 
 from app.api.deps import AuthContext, current_auth, get_device_store
+from app.errors import http_404, http_422
 from app.services.device_registry import DeviceStore
 
 router = APIRouter(tags=["clipboard"])
@@ -15,25 +16,55 @@ router = APIRouter(tags=["clipboard"])
 MAX_CLIP = 64 * 1024   # 64 KiB of text is plenty for a paste buffer
 
 
-class ClipboardBody(BaseModel):
+class ClipboardCreate(BaseModel):
     content: str = Field(min_length=1, max_length=MAX_CLIP)
 
 
+class ClipboardPatch(BaseModel):
+    content: str | None = Field(default=None, min_length=1,
+                                max_length=MAX_CLIP)
+    pinned: bool | None = None
+
+
 @router.get("/clipboard")
-async def get_clipboard(
+async def list_clipboard(
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
-    row = await store.get_clipboard(auth.user_id)
-    return {"content": (row or {}).get("content", ""),
-            "updated_at": (row or {}).get("updated_at")}
+    return {"items": await store.list_clipboard(auth.user_id)}
 
 
-@router.put("/clipboard")
-async def put_clipboard(
-    body: ClipboardBody,
+@router.post("/clipboard", status_code=201)
+async def create_clipboard_item(
+    body: ClipboardCreate,
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
-    row = await store.set_clipboard(auth.user_id, body.content)
-    return {"content": row["content"], "updated_at": row.get("updated_at")}
+    return await store.create_clipboard_item(auth.user_id, body.content)
+
+
+@router.patch("/clipboard/{item_id}")
+async def update_clipboard_item(
+    item_id: str,
+    body: ClipboardPatch,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    if body.content is None and body.pinned is None:
+        raise http_422("nothing to update")
+    row = await store.update_clipboard_item(
+        auth.user_id, item_id, body.model_dump(exclude_none=True))
+    if row is None:
+        raise http_404("clipboard item not found")
+    return row
+
+
+@router.delete("/clipboard/{item_id}", status_code=204)
+async def delete_clipboard_item(
+    item_id: str,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    if not await store.delete_clipboard_item(auth.user_id, item_id):
+        raise http_404("clipboard item not found")
+    return Response(status_code=204)

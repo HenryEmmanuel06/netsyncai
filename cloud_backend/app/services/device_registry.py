@@ -153,9 +153,12 @@ class DeviceStore(Protocol):
     async def set_preferences(self, user_id: str, prefs: dict) -> dict: ...
     async def ensure_profile(self, user_id: str, email: str) -> None: ...
 
-    # ── shared clipboard (one live slot per user) ───────────────────────
-    async def get_clipboard(self, user_id: str) -> dict | None: ...
-    async def set_clipboard(self, user_id: str, content: str) -> dict: ...
+    # ── shared clipboard (history list per user) ────────────────────────
+    async def list_clipboard(self, user_id: str) -> list[dict]: ...
+    async def create_clipboard_item(self, user_id: str, content: str) -> dict: ...
+    async def update_clipboard_item(
+        self, user_id: str, item_id: str, fields: dict) -> dict | None: ...
+    async def delete_clipboard_item(self, user_id: str, item_id: str) -> bool: ...
 
     # ── access requests + user blocking ───────────────────────────────────
     async def request_access(self, requester_id: str, folder_id: str, role: str) -> dict: ...
@@ -329,18 +332,43 @@ class InMemoryDeviceStore:
     async def ensure_profile(self, user_id: str, email: str) -> None:
         self._emails[user_id] = email
 
-    async def get_clipboard(self, user_id: str) -> dict | None:
-        if not hasattr(self, "_clipboards"):
-            self._clipboards = {}
-        return self._clipboards.get(user_id)
+    def _clip(self) -> dict:
+        if not hasattr(self, "_clipboard"):
+            self._clipboard = {}
+        return self._clipboard
 
-    async def set_clipboard(self, user_id: str, content: str) -> dict:
-        if not hasattr(self, "_clipboards"):
-            self._clipboards = {}
-        row = {"user_id": user_id, "content": content,
-               "updated_at": _now()}
-        self._clipboards[user_id] = row
-        return row
+    async def list_clipboard(self, user_id: str) -> list[dict]:
+        items = [dict(x) for x in self._clip().values()
+                 if x["user_id"] == user_id]
+        # pinned first, then newest-edit first
+        items.sort(key=lambda x: x["updated_at"], reverse=True)
+        items.sort(key=lambda x: not x["pinned"])
+        return items
+
+    async def create_clipboard_item(self, user_id: str, content: str) -> dict:
+        row = {"id": str(uuid.uuid4()), "user_id": user_id,
+               "content": content, "pinned": False,
+               "created_at": _now(), "updated_at": _now()}
+        self._clip()[row["id"]] = row
+        return dict(row)
+
+    async def update_clipboard_item(
+        self, user_id: str, item_id: str, fields: dict) -> dict | None:
+        row = self._clip().get(item_id)
+        if not row or row["user_id"] != user_id:
+            return None
+        for k in ("content", "pinned"):
+            if k in fields:
+                row[k] = fields[k]
+        row["updated_at"] = _now()
+        return dict(row)
+
+    async def delete_clipboard_item(self, user_id: str, item_id: str) -> bool:
+        row = self._clip().get(item_id)
+        if not row or row["user_id"] != user_id:
+            return False
+        del self._clip()[item_id]
+        return True
 
     async def redeem_pairing(
         self, code: str, agent_version: str | None,
