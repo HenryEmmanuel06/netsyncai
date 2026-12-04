@@ -176,6 +176,13 @@ class DeviceStore(Protocol):
     async def delete_clipboard_share(
         self, owner_id: str, share_id: str) -> bool: ...
 
+    # ── AI assistant conversation history ───────────────────────────────
+    async def list_ai_chats(self, user_id: str) -> list[dict]: ...
+    async def put_ai_chats(self, user_id: str, convs: list[dict]) -> int:
+        """Replace the user's saved conversations wholesale — returns
+        the count stored. Chats not in `convs` are deleted."""
+        ...
+
     # ── access requests + user blocking ───────────────────────────────────
     async def request_access(self, requester_id: str, folder_id: str, role: str) -> dict: ...
     async def list_access_requests(self, user_id: str, direction: str) -> list[dict]: ...
@@ -436,6 +443,16 @@ class InMemoryDeviceStore:
                 del self._clipshares()[k]
                 return True
         return False
+
+    async def list_ai_chats(self, user_id: str) -> list[dict]:
+        return [dict(c) for c in
+                getattr(self, "_ai_chats", {}).get(user_id, [])]
+
+    async def put_ai_chats(self, user_id: str, convs: list[dict]) -> int:
+        if not hasattr(self, "_ai_chats"):
+            self._ai_chats = {}
+        self._ai_chats[user_id] = [dict(c) for c in convs]
+        return len(convs)
 
     async def redeem_pairing(
         self, code: str, agent_version: str | None,

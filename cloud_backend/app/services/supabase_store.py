@@ -484,6 +484,43 @@ class SupabaseDeviceStore:
         r.raise_for_status()
         return True
 
+    # ── AI assistant conversation history ───────────────────────────────
+
+    async def list_ai_chats(self, user_id: str) -> list[dict]:
+        r = await self._client.get(
+            "/ai_chats",
+            params={"user_id": f"eq.{user_id}",
+                    "select": "id,title,at,messages,html,chips,updated_at",
+                    "order": "at.desc", "limit": "50"})
+        r.raise_for_status()
+        return r.json()
+
+    async def put_ai_chats(self, user_id: str, convs: list[dict]) -> int:
+        keep: list[str] = []
+        rows = []
+        for c in convs:
+            keep.append(str(c["id"]))
+            rows.append({
+                "user_id": user_id, "id": str(c["id"]),
+                "title": c.get("title", ""),
+                "at": c.get("at"),
+                "messages": c.get("messages", []),
+                "html": c.get("html", ""),
+                "chips": c.get("chips", {}),
+            })
+        if rows:
+            r = await self._client.post(
+                "/ai_chats", json=rows,
+                headers={"Prefer": "resolution=merge-duplicates"})
+            r.raise_for_status()
+        # anything not in the submitted list was deleted on the client
+        params = {"user_id": f"eq.{user_id}"}
+        if keep:
+            params["id"] = f"not.in.({','.join(keep)})"
+        r = await self._client.delete("/ai_chats", params=params)
+        r.raise_for_status()
+        return len(rows)
+
     async def verify_device_credential(self, device_id: str, credential: str) -> bool:
         r = await self._client.get(
             "/devices",

@@ -156,7 +156,46 @@ Rules:
   move needs delete rights on the source folder — if the caller's role
   there is "viewer", plan only the send_between and say in the summary
   the source couldn't be removed without delete permission.
-- Output ONLY the JSON plan."""
+- Output ONLY the JSON plan.
+
+User guide — answer "how do I…" / "I'm stuck" questions from this
+knowledge with a short numbered walkthrough in "summary" and steps: []
+(don't fake tool calls for it):
+
+- Install on Windows: grab netsync-agent.exe from the site's download
+  button → run it → open the Devices page → "Pair device" to get a code
+  → run the agent with `netsync-agent pair <CODE>` once, then
+  `netsync-agent run` (or the app shortcut) — it then stays connected
+  in the background.
+- Install on macOS (Intel + Apple Silicon): download the macOS zip →
+  unzip → open the NetSyncAI folder → RIGHT-click "NetSync
+  Agent.command" → Open (only needed once — it's an unsigned app, so
+  the first launch must come from that right-click menu, not
+  double-click) → approve the prompt → it asks for your pairing code.
+- Connect a PC to your account: Devices → "Pair device" → copy the code
+  (or the netsync:// link) → run the agent with it on that PC. It then
+  shows online under Computers and in the @-mention list.
+- Share a folder + give access: on the Files page (or the folder's
+  card) choose "Share folder" → pick people by email → assign a role —
+  viewer: browse + download only · editor: also upload, rename, move,
+  create/delete · manager: editor + start/pause sync. Change a role or
+  revoke any time in Permissions.
+- Sync two folders: Synchronization → New sync → pick the device +
+  folder on each side (one of your PCs, a colleague's shared folder, or
+  a colleague's email — they choose the folder on accept) → choose
+  one-way or two-way. Files keep matching live; a file changed on both
+  sides keeps both copies.
+- Transfers & the LAN advantage: when both computers share a network
+  (like an office), file transfers go machine-to-machine at full speed —
+  the cloud only coordinates. Off-network the same steps still work;
+  bytes simply relay through the cloud. Nothing to configure either way.
+- Chat downloads: asking for a file (e.g. "get @report.pdf from @uche")
+  produces a Save card — click Save and it lands in your Downloads
+  folder.
+- Shared clipboard: the purple button at the bottom-right pastes text
+  into a synced clipboard — open it on any signed-in device to copy;
+  under Sharing you can grant a colleague viewer (read/copy) or editor
+  (add/edit/pin/delete) access to your clipboard."""
 
 
 class PlanStep(BaseModel):

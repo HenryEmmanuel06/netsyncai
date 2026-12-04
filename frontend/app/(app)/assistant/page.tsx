@@ -201,40 +201,46 @@ export default function AssistantPage() {
   const { token, userId } = useAuth();
   const [prompt, setPrompt] = useState("");
   const [history, setHistory] = useState<Message[]>([]);
-  // conversations persist to localStorage — survive refresh/navigation
+  // conversations persist to the account (Postgres) — survive refresh,
+  // navigation AND follow the user across devices
   const [curId, setCurId] = useState(() => crypto.randomUUID());
   const [convs, setConvs] = useState<Convo[]>([]);
   const [histOpen, setHistOpen] = useState(false);
   const [histQuery, setHistQuery] = useState("");
   const [histSel, setHistSel] = useState<Set<string>>(new Set());
-  const storageKey = `netsync-ai-chat:${userId ?? "anon"}`;
   const restored = useRef(false);
 
   // ── conversation persistence ───────────────────────────────────────
   // restore the latest conversation once the session is known
   useEffect(() => {
-    if (restored.current || !userId) return;
+    if (restored.current || !userId || !token) return;
     restored.current = true;
-    try {
-      const cs: Convo[] = JSON.parse(
-        localStorage.getItem(storageKey) ?? "[]");
-      setConvs(cs);
-      const c = cs[0];
-      if (c) {
-        setCurId(c.id);
-        setHistory(c.messages);
-        chipMap.current = new Map(Object.entries(c.chips ?? {}));
-        midSeq.current = Object.keys(c.chips ?? {}).length;
-        requestAnimationFrame(() => {
-          if (editorRef.current) {
-            editorRef.current.innerHTML = c.html ?? "";
-            rebuildFromDom();
-          }
-        });
-      }
-    } catch { /* corrupt storage — start fresh */ }
+    apiFetch<{ convs: (Convo & { id: string })[] }>("/api/v1/ai/chats", token)
+      .then((r) => {
+        const cs = (r.convs ?? []).map((c) => ({
+          id: c.id, title: c.title ?? "",
+          at: c.at ?? Date.now(),
+          messages: c.messages ?? [],
+          html: c.html ?? "", chips: c.chips ?? {},
+        }));
+        setConvs(cs);
+        const c = cs[0];
+        if (c) {
+          setCurId(c.id);
+          setHistory(c.messages);
+          chipMap.current = new Map(Object.entries(c.chips ?? {}));
+          midSeq.current = Object.keys(c.chips ?? {}).length;
+          requestAnimationFrame(() => {
+            if (editorRef.current) {
+              editorRef.current.innerHTML = c.html ?? "";
+              rebuildFromDom();
+            }
+          });
+        }
+      })
+      .catch(() => { /* unreachable store — start with an empty chat */ });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, storageKey]);
+  }, [userId, token]);
 
   // upsert the live convo into the list on every change — typed-but-
   // unsent composer content persists too (chips live in the DOM html)
@@ -254,10 +260,18 @@ export default function AssistantPage() {
     });
   }, [history, prompt, curId]);
 
+  // debounced save — the convs array replaces the account's rows; a
+  // 1.2s quiet period keeps typing from hammering the API
   useEffect(() => {
-    if (!restored.current) return;
-    localStorage.setItem(storageKey, JSON.stringify(convs));
-  }, [convs, storageKey]);
+    if (!restored.current || !token) return;
+    const t = setTimeout(() => {
+      apiFetch("/api/v1/ai/chats", token, {
+        method: "PUT",
+        body: JSON.stringify({ convs }),
+      }).catch(() => { /* next change retries */ });
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [convs, token]);
 
   function newChat() {
     setCurId(crypto.randomUUID());
