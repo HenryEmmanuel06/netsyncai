@@ -414,11 +414,15 @@ async def run_task(
                              if step.tool == "search_files" else None)
                     if step.tool == "get_device_status":
                         # merge live session stats with system facts so
-                        # the chat card shows the whole picture
-                        status, info = await asyncio.gather(
-                            dispatch(device_id, "get_device_status", {},
-                                     timeout=60),
-                            dispatch(device_id, "sys_info", {}, timeout=60))
+                        # the chat card shows the whole picture — agents
+                        # predating sys_info just degrade to session stats
+                        status = await dispatch(
+                            device_id, "get_device_status", {}, timeout=60)
+                        try:
+                            info = await dispatch(
+                                device_id, "sys_info", {}, timeout=60)
+                        except CommandFailed:
+                            info = {}
                         entry.result = {**status, **info}
                     else:
                         entry.result = await dispatch(
