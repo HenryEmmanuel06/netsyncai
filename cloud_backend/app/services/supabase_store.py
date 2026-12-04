@@ -409,6 +409,81 @@ class SupabaseDeviceStore:
         r.raise_for_status()
         return True
 
+    # ── clipboard sharing ───────────────────────────────────────────────
+
+    async def _emails_of(self, ids: list[str]) -> dict[str, str]:
+        if not ids:
+            return {}
+        r = await self._client.get(
+            "/profiles", params={"id": f"in.({','.join(ids)})",
+                                 "select": "id,email"})
+        r.raise_for_status()
+        return {x["id"]: x.get("email") for x in r.json()}
+
+    async def get_clipboard_share(
+        self, owner_id: str, subject_id: str) -> dict | None:
+        r = await self._client.get(
+            "/clipboard_shares",
+            params={"owner_id": f"eq.{owner_id}",
+                    "subject_user_id": f"eq.{subject_id}",
+                    "select": "id,owner_id,subject_user_id,access"})
+        r.raise_for_status()
+        rows = r.json()
+        return rows[0] if rows else None
+
+    async def list_clipboard_shares_to(self, user_id: str) -> list[dict]:
+        r = await self._client.get(
+            "/clipboard_shares",
+            params={"subject_user_id": f"eq.{user_id}",
+                    "select": "id,owner_id,subject_user_id,access,created_at"})
+        r.raise_for_status()
+        rows = r.json()
+        emails = await self._emails_of([x["owner_id"] for x in rows])
+        return [{**x, "email": emails.get(x["owner_id"])} for x in rows]
+
+    async def list_clipboard_shares_for(self, owner_id: str) -> list[dict]:
+        r = await self._client.get(
+            "/clipboard_shares",
+            params={"owner_id": f"eq.{owner_id}",
+                    "select": "id,owner_id,subject_user_id,access,created_at"})
+        r.raise_for_status()
+        rows = r.json()
+        emails = await self._emails_of(
+            [x["subject_user_id"] for x in rows])
+        return [{**x, "email": emails.get(x["subject_user_id"])}
+                for x in rows]
+
+    async def upsert_clipboard_share(
+        self, owner_id: str, subject_id: str, access: str) -> dict:
+        r = await self._client.post(
+            "/clipboard_shares",
+            json={"owner_id": owner_id, "subject_user_id": subject_id,
+                  "access": access},
+            headers={"Prefer":
+                     "resolution=merge-duplicates,return=representation"})
+        r.raise_for_status()
+        body = r.json()
+        return body[0] if isinstance(body, list) else body
+
+    async def update_clipboard_share(
+        self, owner_id: str, share_id: str, access: str) -> dict | None:
+        r = await self._client.patch(
+            "/clipboard_shares",
+            params={"id": f"eq.{share_id}", "owner_id": f"eq.{owner_id}"},
+            json={"access": access},
+            headers={"Prefer": "return=representation"})
+        r.raise_for_status()
+        rows = r.json()
+        return rows[0] if rows else None
+
+    async def delete_clipboard_share(
+        self, owner_id: str, share_id: str) -> bool:
+        r = await self._client.delete(
+            "/clipboard_shares",
+            params={"id": f"eq.{share_id}", "owner_id": f"eq.{owner_id}"})
+        r.raise_for_status()
+        return True
+
     async def verify_device_credential(self, device_id: str, credential: str) -> bool:
         r = await self._client.get(
             "/devices",

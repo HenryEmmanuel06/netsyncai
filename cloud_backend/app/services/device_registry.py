@@ -160,6 +160,22 @@ class DeviceStore(Protocol):
         self, user_id: str, item_id: str, fields: dict) -> dict | None: ...
     async def delete_clipboard_item(self, user_id: str, item_id: str) -> bool: ...
 
+    # ── clipboard sharing (viewer / editor grants) ──────────────────────
+    async def get_clipboard_share(
+        self, owner_id: str, subject_id: str) -> dict | None: ...
+    async def list_clipboard_shares_to(self, user_id: str) -> list[dict]:
+        """Clipboards shared WITH this user — owner info attached."""
+        ...
+    async def list_clipboard_shares_for(self, owner_id: str) -> list[dict]:
+        """Grants this user has made — subject email attached."""
+        ...
+    async def upsert_clipboard_share(
+        self, owner_id: str, subject_id: str, access: str) -> dict: ...
+    async def update_clipboard_share(
+        self, owner_id: str, share_id: str, access: str) -> dict | None: ...
+    async def delete_clipboard_share(
+        self, owner_id: str, share_id: str) -> bool: ...
+
     # ── access requests + user blocking ───────────────────────────────────
     async def request_access(self, requester_id: str, folder_id: str, role: str) -> dict: ...
     async def list_access_requests(self, user_id: str, direction: str) -> list[dict]: ...
@@ -369,6 +385,57 @@ class InMemoryDeviceStore:
             return False
         del self._clip()[item_id]
         return True
+
+    def _clipshares(self) -> dict:
+        if not hasattr(self, "_clipshare_rows"):
+            self._clipshare_rows = {}
+        return self._clipshare_rows
+
+    async def get_clipboard_share(
+        self, owner_id: str, subject_id: str) -> dict | None:
+        return self._clipshares().get((owner_id, subject_id))
+
+    async def list_clipboard_shares_to(self, user_id: str) -> list[dict]:
+        return [
+            {**s, "email": self._emails.get(s["owner_id"])}
+            for s in self._clipshares().values()
+            if s["subject_user_id"] == user_id
+        ]
+
+    async def list_clipboard_shares_for(self, owner_id: str) -> list[dict]:
+        return [
+            {**s, "email": self._emails.get(s["subject_user_id"])}
+            for s in self._clipshares().values()
+            if s["owner_id"] == owner_id
+        ]
+
+    async def upsert_clipboard_share(
+        self, owner_id: str, subject_id: str, access: str) -> dict:
+        row = self._clipshares().get((owner_id, subject_id))
+        if row:
+            row["access"] = access
+        else:
+            row = {"id": str(uuid.uuid4()), "owner_id": owner_id,
+                   "subject_user_id": subject_id, "access": access,
+                   "created_at": _now()}
+            self._clipshares()[(owner_id, subject_id)] = row
+        return dict(row)
+
+    async def update_clipboard_share(
+        self, owner_id: str, share_id: str, access: str) -> dict | None:
+        for k, row in self._clipshares().items():
+            if row["id"] == share_id and row["owner_id"] == owner_id:
+                row["access"] = access
+                return dict(row)
+        return None
+
+    async def delete_clipboard_share(
+        self, owner_id: str, share_id: str) -> bool:
+        for k, row in list(self._clipshares().items()):
+            if row["id"] == share_id and row["owner_id"] == owner_id:
+                del self._clipshares()[k]
+                return True
+        return False
 
     async def redeem_pairing(
         self, code: str, agent_version: str | None,
