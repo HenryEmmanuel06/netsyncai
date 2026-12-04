@@ -989,6 +989,8 @@ export default function AssistantPage() {
                     platform?: string; agent_version?: string;
                     libreoffice?: boolean;
                     drives?: { drive: string; total: number; free: number }[];
+                    transfers?: { name?: string; done?: boolean }[];
+                    sync_sessions?: Record<string, { paused?: boolean }>;
                   } | null;
                   // "send @f to @uche @Videos" → the destination it wrote to
                   const outcome = res && (
@@ -1077,18 +1079,31 @@ export default function AssistantPage() {
                           ))}
                         </div>
                       )}
-                      {/* get_device_status — platform/disk card */}
-                      {s.ok && res?.platform && (
+                      {/* get_device_status — platform/disk/activity card */}
+                      {s.ok && (res?.platform || res?.drives || res?.transfers
+                        || res?.sync_sessions) && (
                         <div className="mt-1 space-y-0.5 text-[11px] leading-relaxed text-[var(--color-text-dim)]">
-                          <div>
-                            {res.platform} · agent v{res.agent_version} ·
-                            LibreOffice {res.libreoffice ? "available" : "not installed"}
-                          </div>
+                          {res.platform && (
+                            <div>
+                              {res.platform} · agent v{res.agent_version} ·
+                              LibreOffice {res.libreoffice ? "available" : "not installed"}
+                            </div>
+                          )}
                           {res.drives?.map((d) => (
                             <div key={d.drive}>
                               {d.drive} — {formatBytes(d.free)} free of {formatBytes(d.total)}
                             </div>
                           ))}
+                          {res.transfers && (
+                            <div>{res.transfers.length
+                              ? `${res.transfers.length} recent transfer${res.transfers.length === 1 ? "" : "s"}`
+                              : "No recent transfers"}</div>
+                          )}
+                          {res.sync_sessions && (
+                            <div>{Object.keys(res.sync_sessions).length
+                              ? `${Object.keys(res.sync_sessions).length} sync session${Object.keys(res.sync_sessions).length === 1 ? "" : "s"}`
+                              : "No active sync sessions"}</div>
+                          )}
                         </div>
                       )}
                       {s.ok && res?.download_url && (

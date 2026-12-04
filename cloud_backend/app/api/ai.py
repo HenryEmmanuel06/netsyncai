@@ -412,8 +412,17 @@ async def run_task(
                     args = dict(step.args)
                     scope = (args.pop("path", None)
                              if step.tool == "search_files" else None)
-                    entry.result = await dispatch(
-                        device_id, step.tool, args, timeout=60)
+                    if step.tool == "get_device_status":
+                        # merge live session stats with system facts so
+                        # the chat card shows the whole picture
+                        status, info = await asyncio.gather(
+                            dispatch(device_id, "get_device_status", {},
+                                     timeout=60),
+                            dispatch(device_id, "sys_info", {}, timeout=60))
+                        entry.result = {**status, **info}
+                    else:
+                        entry.result = await dispatch(
+                            device_id, step.tool, args, timeout=60)
                     entry.result = _scope_to_grants(
                         entry.result, step.tool, roots)
                     if scope and isinstance(entry.result, dict):
