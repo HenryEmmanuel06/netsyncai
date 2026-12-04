@@ -121,7 +121,7 @@ export function ClipboardFab() {
               }}
               placeholder="Paste or type — links, notes, code…"
               rows={2}
-              className="input min-h-[3.4rem] flex-1 resize-y !rounded-xl !text-[13px] leading-relaxed" />
+              className="input min-h-[3.4rem] flex-1 resize-y !rounded-xl !text-base leading-relaxed" />
             <button type="button" onClick={add} disabled={saving || !draft.trim()}
               className="btn btn-primary shrink-0 !rounded-xl !px-4 !py-2.5 !text-xs">
               {saving ? <Spinner size={13} /> : <Plus size={14} />} Add
@@ -154,7 +154,7 @@ export function ClipboardFab() {
                     <textarea autoFocus value={editText}
                       onChange={(e) => setEditText(e.target.value)}
                       rows={3}
-                      className="input w-full resize-y !rounded-lg !text-[12.5px] leading-relaxed" />
+                      className="input w-full resize-y !rounded-lg !text-base leading-relaxed" />
                     <div className="flex gap-1.5">
                       <button type="button" onClick={saveEdit}
                         className="btn btn-primary !rounded-lg !px-2.5 !py-1 !text-[11px]">

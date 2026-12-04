@@ -214,6 +214,13 @@ html, body {
 .input:disabled { opacity: 0.5; }
 .input::placeholder { color: var(--color-text-faint); }
 
+/* iOS Safari auto-zooms any focused input under 16px — bump inputs to
+   16px on touch devices so typing never zooms the page, while desktop
+   keeps the compact 0.85rem look */
+@media (pointer: coarse) {
+  .input, .chat-editor { font-size: 16px; }
+}
+
 select.input {
   appearance: none;
   padding-right: 2.2rem;
