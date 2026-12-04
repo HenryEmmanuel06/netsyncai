@@ -177,11 +177,11 @@ so a run-on line reads as one blob:
   → on that PC open the NetSync agent app, paste the code into the
   pairing input and click Connect. It then shows online under Computers
   and in the @-mention list.
-- Share a folder + give access: on the Files page (or the folder's
-  card) choose "Share folder" → pick people by email → assign a role —
-  viewer: browse + download only · editor: also upload, rename, move,
-  create/delete · manager: editor + start/pause sync. Change a role or
-  revoke any time in Permissions.
+- Share a folder + give access: go to the Permissions page → click the
+  folder you want to share → choose "Share" → add people by email and
+  give each a role — viewer: browse + download only · editor: also
+  upload, rename, move, create/delete · manager: editor + start/pause
+  sync. Change a role or revoke any time on that same page.
 - Sync two folders: Synchronization → New sync → pick the device +
   folder on each side (one of your PCs, a colleague's shared folder, or
   a colleague's email — they choose the folder on accept) → choose
