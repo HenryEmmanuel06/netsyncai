@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft, Check, ChevronRight, Copy, Download, Folder,
-  FolderPlus, HardDrive, Laptop, Monitor, Plus, RefreshCcw, ShieldCheck, Trash2,
+  FolderPlus, HardDrive, Laptop, Monitor, Plus, RefreshCcw, Search,
+  ShieldCheck, Trash2,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
@@ -163,6 +164,27 @@ function FolderManager({ device, token, onClose }: {
   const [access, setAccess] = useState<"read" | "readwrite">("read");
   const [busyPath, setBusyPath] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<SharedFolderInfo | null>(null);
+  // folder search inside the picker — finds dirs by name on this PC
+  const [q, setQ] = useState("");
+  const [qRes, setQRes] = useState<LocalDirEntry[] | null>(null);
+  const [qBusy, setQBusy] = useState(false);
+
+  useEffect(() => {
+    const term = q.trim();
+    if (!term) { setQRes(null); return; }
+    const t = setTimeout(async () => {
+      setQBusy(true);
+      try {
+        const r = await apiFetch<{ results: { name: string; path: string; is_dir?: boolean }[] }>(
+          `/api/v1/devices/${device.id}/search?q=${encodeURIComponent(term)}&limit=40`, token);
+        setQRes((r.results ?? [])
+          .filter((x) => x.is_dir)
+          .map((x) => ({ name: x.name, path: x.path, kind: "dir" })));
+      } catch { setQRes([]); }
+      finally { setQBusy(false); }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [q, device.id, token]);
 
   const load = useCallback(async () => {
     try {
@@ -236,10 +258,10 @@ function FolderManager({ device, token, onClose }: {
   }
 
   return (
-    <Modal title={`Shared folders — ${device.name}`} onClose={onClose} wide>
+    <Modal title={`Managed folders — ${device.name}`} onClose={onClose} wide>
       <p className="-mt-2 mb-4 text-xs text-[var(--color-text-dim)]">
-        Folders listed here are browsable (and writable with read & write) by
-        you and anyone you grant on the Permissions page.
+        Folders you manage here are browsable (and writable with read & write)
+        by you — share them to other users on the Permissions page.
       </p>
       {error && <div className="mb-3 rounded-lg bg-[rgba(248,113,113,0.1)] px-3 py-2 text-xs text-[var(--color-danger)]">{error}</div>}
 
@@ -296,7 +318,7 @@ function FolderManager({ device, token, onClose }: {
       <div className="mt-4 border-t border-[var(--color-border)] pt-4">
         {!picker ? (
           <button className="btn btn-primary" onClick={() => setPicker(true)}>
-            <FolderPlus size={15} /> Share a folder from {device.name}
+            <FolderPlus size={15} /> Manage a folder on {device.name}
           </button>
         ) : (
           <div className="fade-up">
@@ -311,17 +333,29 @@ function FolderManager({ device, token, onClose }: {
               {dirPath && (
                 <button className="btn btn-primary !px-3 !py-1 text-xs"
                   disabled={!!curBlocked || busyPath === dirPath}
-                  title={curBlocked ?? "Share the folder you're inside"}
+                  title={curBlocked ?? "Manage the folder you're inside"}
                   onClick={() => add(dirPath)}>
-                  {busyPath === dirPath ? <Spinner size={12} /> : "Share this folder"}
+                  {busyPath === dirPath ? <Spinner size={12} /> : "Manage this folder"}
                 </button>
               )}
               <Dropdown className="w-36" value={access}
                 onChange={(v) => setAccess(v as typeof access)}
                 options={ACCESS_OPTIONS} />
             </div>
+            {/* search across the whole PC — jumps past manual browsing */}
+            <div className="relative mb-2">
+              <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-faint)]" />
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search for a folder on this PC…"
+                className="input w-full !py-2 !pl-9 text-xs" />
+              {qBusy && (
+                <span className="absolute right-3 top-1/2 -translate-y-1/2"><Spinner size={11} /></span>
+              )}
+            </div>
             <div className="max-h-56 overflow-y-auto rounded-lg border border-[var(--color-border)]">
-              {dirs.map((d) => (
+              {(q.trim() ? qRes ?? [] : dirs).map((d) => (
                 <div key={d.path}
                   className="flex items-center gap-2 border-b border-[var(--color-border)] px-3 py-2 text-sm last:border-0">
                   <button className="flex flex-1 items-center gap-2 text-left hover:text-[var(--color-accent)]"
@@ -335,16 +369,18 @@ function FolderManager({ device, token, onClose }: {
                   {d.kind !== "drive" && (
                     <button className="btn btn-ghost !px-2 !py-1 text-xs"
                       disabled={!!d.blocked || busyPath === d.path}
-                      title={d.blocked ?? (d.kind === "file" ? "Share this file" : "Share this folder")}
+                      title={d.blocked ?? (d.kind === "file" ? "Manage this file" : "Manage this folder")}
                       onClick={() => add(d.path)}>
-                      {busyPath === d.path ? <Spinner size={12} /> : "Share"}
+                      {busyPath === d.path ? <Spinner size={12} /> : "Manage"}
                     </button>
                   )}
                   {d.blocked && <ShieldCheck size={13} className="text-[var(--color-text-dim)]" />}
                 </div>
               ))}
-              {dirs.length === 0 && (
-                <div className="p-4 text-center text-xs text-[var(--color-text-dim)]">Empty folder</div>
+              {(q.trim() ? (qRes ?? []).length === 0 && !qBusy : dirs.length === 0) && (
+                <div className="p-4 text-center text-xs text-[var(--color-text-dim)]">
+                  {q.trim() ? "No folders match that search" : "Empty folder"}
+                </div>
               )}
             </div>
           </div>
