@@ -301,10 +301,12 @@ export function EmptyState({ icon, title, hint, action, art }: {
   );
 }
 
-export function Modal({ title, subtitle, icon, onClose, children, footer, wide }: {
+export function Modal({ title, subtitle, icon, onClose, children, footer, wide, size }: {
   title: string; subtitle?: string; icon?: React.ReactNode;
   onClose: () => void; children: React.ReactNode;
   footer?: React.ReactNode; wide?: boolean;
+  /** explicit width tier — beats `wide` */
+  size?: "sm" | "md" | "xl" | "3xl";
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -321,7 +323,10 @@ export function Modal({ title, subtitle, icon, onClose, children, footer, wide }
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div ref={ref}
-        className={`card pop-in flex max-h-[85dvh] w-full flex-col overflow-hidden !rounded-2xl sm:max-h-[88vh] !shadow-[0_24px_60px_-12px_rgba(0,0,0,0.7)] ${wide ? "max-w-3xl" : "max-w-md"}`}>
+        className={`card pop-in flex max-h-[85dvh] w-full flex-col overflow-hidden !rounded-2xl sm:max-h-[88vh] !shadow-[0_24px_60px_-12px_rgba(0,0,0,0.7)] ${
+          { sm: "max-w-sm", md: "max-w-md", xl: "max-w-xl", "3xl": "max-w-3xl" }[
+            size ?? (wide ? "3xl" : "md")]
+        }`}>
         <div className="flex items-start gap-3 border-b border-[var(--color-border)] px-5 py-4">
           {icon && <IconTile size={36}>{icon}</IconTile>}
           <div className="min-w-0 flex-1">

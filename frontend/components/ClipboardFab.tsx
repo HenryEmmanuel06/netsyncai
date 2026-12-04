@@ -272,7 +272,7 @@ export function ClipboardFab() {
           icon={<ClipboardList size={16} className="text-[var(--color-accent)]" />}
           subtitle="Synced to every device you're signed into — and shareable"
           onClose={() => setOpen(false)}
-          wide
+          size="xl"
         >
           {/* tab bar — hidden while inside someone's shared clipboard */}
           {!viewing && (
