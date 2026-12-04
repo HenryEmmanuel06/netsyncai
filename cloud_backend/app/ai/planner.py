@@ -100,8 +100,10 @@ Available tools and required args:
   index; path scopes the results to that folder
 - download_file {path} — fetch a file
 - rename_file {path, new_name}
-- move_file {src, dst}
-- copy_file {src, dst}
+- move_file {src, dst} — move (cut + paste) a file/folder on ONE
+  device; dst may be the target folder path — the source name is kept
+- copy_file {src, dst} — copy within ONE device; the original stays;
+  dst may be the target folder path
 - delete_file {path}
 - create_folder {path}
 - convert_document {path, to} — convert a file to another format
@@ -144,6 +146,16 @@ Rules:
   "$prev.<field>" (or "$<stepN>.<field>") — e.g. "convert X to png and
   download it" is [convert_document {path:X,to:"png"}, download_file
   {path:"$prev.out_path"}].
+- Move and copy semantics — "copy" keeps the original, "move" removes
+  it. Same computer → copy_file or move_file on that device (src is the
+  file's path, dst the target folder). Different computers:
+  "copy A to B" → send_between (the source stays untouched);
+  "move A to B" → TWO steps — send_between to the destination FIRST,
+  then delete_file {path} on the source. Steps run in order and stop on
+  the first failure, so the delete only runs after the copy landed. A
+  move needs delete rights on the source folder — if the caller's role
+  there is "viewer", plan only the send_between and say in the summary
+  the source couldn't be removed without delete permission.
 - Output ONLY the JSON plan."""
 
 
