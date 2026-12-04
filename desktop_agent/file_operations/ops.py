@@ -379,8 +379,18 @@ async def op_delete_file(ctx: AgentContext, args: dict) -> dict:
 
 async def op_create_folder(ctx: AgentContext, args: dict) -> dict:
     target = ctx.check_path(args["path"], write=True)
-    target.mkdir(parents=True, exist_ok=True)
-    return {"created": str(target)}
+    # collision naming like a manual "New folder" — 'testing' exists →
+    # 'testing (1)', '(2)'… so an existing folder is never silently
+    # re-reported as created
+    existed = target.exists()
+    final, n = target, 1
+    while final.exists():
+        final = target.with_name(f"{target.name} ({n})")
+        n += 1
+    final.mkdir(parents=True)
+    return {"created": str(final), "requested": target.name,
+            "existed": existed,
+            "renamed_to": final.name if final != target else None}
 
 
 async def op_send_file(ctx: AgentContext, args: dict) -> dict:

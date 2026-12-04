@@ -357,6 +357,13 @@ def test_create_folder_appends_name():
                       args={"path": r"C:\U\Desktop\shared\my test"})]
     resolve_mentions(steps, [], "create a folder in @X called my test")
     assert steps[0].args["path"] == r"C:\U\Desktop\shared\my test"
+    # "called testing in @Videos" — the name stops at 'in', it never
+    # swallows the @mention into the folder name
+    steps = [PlanStep(tool="create_folder",
+                      args={"path": r"C:\Users\U\Videos"})]
+    resolve_mentions(
+        steps, [], "create a folder called testing in @Videos")
+    assert steps[0].args["path"] == r"C:\Users\U\Videos/testing"
 
 
 def test_match_device_reasoning_blob():

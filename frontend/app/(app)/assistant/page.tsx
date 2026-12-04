@@ -962,6 +962,8 @@ export default function AssistantPage() {
                     written_to?: string; out_path?: string; moved?: string;
                     renamed?: string; copied?: string; deleted?: string;
                     created?: string; bytes?: number;
+                    existed?: boolean; requested?: string;
+                    renamed_to?: string | null;
                   } | null;
                   // "send @f to @uche @Videos" → the destination it wrote to
                   const outcome = res && (
@@ -997,6 +999,11 @@ export default function AssistantPage() {
                         <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--color-text-dim)]">
                           <Check size={10} className="text-[var(--color-online)]" />
                           <span className="truncate">→ {outcome}{res?.bytes ? ` (${formatBytes(res.bytes)})` : ""}</span>
+                        </div>
+                      )}
+                      {s.ok && res?.existed && res?.renamed_to && (
+                        <div className="mt-0.5 text-[10.5px] text-[var(--color-warn)]">
+                          “{res.requested}” already existed there — created as “{res.renamed_to}” instead
                         </div>
                       )}
                       {listing.length > 0 && (
