@@ -986,6 +986,9 @@ export default function AssistantPage() {
                     created?: string; bytes?: number;
                     existed?: boolean; requested?: string;
                     renamed_to?: string | null;
+                    platform?: string; agent_version?: string;
+                    libreoffice?: boolean;
+                    drives?: { drive: string; total: number; free: number }[];
                   } | null;
                   // "send @f to @uche @Videos" → the destination it wrote to
                   const outcome = res && (
@@ -1070,6 +1073,20 @@ export default function AssistantPage() {
                             <div key={k} className="flex items-center gap-2 px-2.5 py-1">
                               <Folder size={13} className="text-[var(--color-accent)]" />
                               <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-text)]">{r.label || r.path}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {/* get_device_status — platform/disk card */}
+                      {s.ok && res?.platform && (
+                        <div className="mt-1 space-y-0.5 text-[11px] leading-relaxed text-[var(--color-text-dim)]">
+                          <div>
+                            {res.platform} · agent v{res.agent_version} ·
+                            LibreOffice {res.libreoffice ? "available" : "not installed"}
+                          </div>
+                          {res.drives?.map((d) => (
+                            <div key={d.drive}>
+                              {d.drive} — {formatBytes(d.free)} free of {formatBytes(d.total)}
                             </div>
                           ))}
                         </div>

@@ -116,7 +116,9 @@ Available tools and required args:
   devices — it is same-machine only.
 - start_sync {session_id, root, peer_device_id}
 - pause_sync / resume_sync / stop_sync {session_id}
-- get_device_status {} — sync/session status on a device
+- get_device_status {} — platform, disk space and agent version on a
+  device. "status of my devices" (plural) → one step per owned device,
+  never just the first
 
 Rules:
 - "device" is the target device NAME and nothing else — just the name
