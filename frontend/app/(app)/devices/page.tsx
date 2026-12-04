@@ -186,6 +186,13 @@ function FolderManager({ device, token, onClose }: {
     return () => clearTimeout(t);
   }, [q, device.id, token]);
 
+  // paths already under management — the "Manage" button shouldn't
+  // offer a re-add (compare separator/case-insensitively for Windows)
+  const managed = new Set((folders ?? [])
+    .map((f) => f.path.replace(/\\/g, "/").toLowerCase()));
+  const isManaged = (p: string) =>
+    managed.has(p.replace(/\\/g, "/").toLowerCase());
+
   const load = useCallback(async () => {
     try {
       const r = await apiFetch<{ folders: SharedFolderInfo[] }>(
@@ -332,10 +339,12 @@ function FolderManager({ device, token, onClose }: {
               </code>
               {dirPath && (
                 <button className="btn btn-primary !px-3 !py-1 text-xs"
-                  disabled={!!curBlocked || busyPath === dirPath}
-                  title={curBlocked ?? "Manage the folder you're inside"}
+                  disabled={!!curBlocked || busyPath === dirPath || isManaged(dirPath)}
+                  title={isManaged(dirPath) ? "Already managed"
+                    : (curBlocked ?? "Manage the folder you're inside")}
                   onClick={() => add(dirPath)}>
-                  {busyPath === dirPath ? <Spinner size={12} /> : "Manage this folder"}
+                  {busyPath === dirPath ? <Spinner size={12} />
+                    : isManaged(dirPath) ? "Managed" : "Manage this folder"}
                 </button>
               )}
               <Dropdown className="w-36" value={access}
@@ -368,10 +377,12 @@ function FolderManager({ device, token, onClose }: {
                   </button>
                   {d.kind !== "drive" && (
                     <button className="btn btn-ghost !px-2 !py-1 text-xs"
-                      disabled={!!d.blocked || busyPath === d.path}
-                      title={d.blocked ?? (d.kind === "file" ? "Manage this file" : "Manage this folder")}
+                      disabled={!!d.blocked || busyPath === d.path || isManaged(d.path)}
+                      title={isManaged(d.path) ? "Already managed"
+                        : (d.blocked ?? (d.kind === "file" ? "Manage this file" : "Manage this folder"))}
                       onClick={() => add(d.path)}>
-                      {busyPath === d.path ? <Spinner size={12} /> : "Manage"}
+                      {busyPath === d.path ? <Spinner size={12} />
+                        : isManaged(d.path) ? "Managed" : "Manage"}
                     </button>
                   )}
                   {d.blocked && <ShieldCheck size={13} className="text-[var(--color-text-dim)]" />}
