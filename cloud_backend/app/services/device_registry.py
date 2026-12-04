@@ -153,6 +153,10 @@ class DeviceStore(Protocol):
     async def set_preferences(self, user_id: str, prefs: dict) -> dict: ...
     async def ensure_profile(self, user_id: str, email: str) -> None: ...
 
+    # ── shared clipboard (one live slot per user) ───────────────────────
+    async def get_clipboard(self, user_id: str) -> dict | None: ...
+    async def set_clipboard(self, user_id: str, content: str) -> dict: ...
+
     # ── access requests + user blocking ───────────────────────────────────
     async def request_access(self, requester_id: str, folder_id: str, role: str) -> dict: ...
     async def list_access_requests(self, user_id: str, direction: str) -> list[dict]: ...
@@ -324,6 +328,19 @@ class InMemoryDeviceStore:
 
     async def ensure_profile(self, user_id: str, email: str) -> None:
         self._emails[user_id] = email
+
+    async def get_clipboard(self, user_id: str) -> dict | None:
+        if not hasattr(self, "_clipboards"):
+            self._clipboards = {}
+        return self._clipboards.get(user_id)
+
+    async def set_clipboard(self, user_id: str, content: str) -> dict:
+        if not hasattr(self, "_clipboards"):
+            self._clipboards = {}
+        row = {"user_id": user_id, "content": content,
+               "updated_at": _now()}
+        self._clipboards[user_id] = row
+        return row
 
     async def redeem_pairing(
         self, code: str, agent_version: str | None,

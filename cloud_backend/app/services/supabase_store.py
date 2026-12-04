@@ -359,6 +359,25 @@ class SupabaseDeviceStore:
             r.raise_for_status()
         return await self.get_preferences(user_id)
 
+    async def get_clipboard(self, user_id: str) -> dict | None:
+        r = await self._client.get(
+            "/shared_clipboard",
+            params={"user_id": f"eq.{user_id}",
+                    "select": "content,updated_at"},
+        )
+        r.raise_for_status()
+        rows = r.json()
+        return rows[0] if rows else None
+
+    async def set_clipboard(self, user_id: str, content: str) -> dict:
+        r = await self._client.post(
+            "/shared_clipboard",
+            json={"user_id": user_id, "content": content},
+            headers={"Prefer": "resolution=merge-duplicates,return=representation"},
+        )
+        r.raise_for_status()
+        return r.json()[0] if isinstance(r.json(), list) else r.json()
+
     async def verify_device_credential(self, device_id: str, credential: str) -> bool:
         r = await self._client.get(
             "/devices",

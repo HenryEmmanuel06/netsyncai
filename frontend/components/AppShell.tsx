@@ -11,6 +11,7 @@ import { apiFetch, API_URL } from "@/lib/api";
 import { useAuth, type Auth } from "@/lib/useAuth";
 import { basename, formatBytes, initials } from "@/lib/format";
 import { FolderArt, StatusDot } from "@/components/ui";
+import { ClipboardFab } from "@/components/ClipboardFab";
 import { TransferProvider } from "@/components/TransferCenter";
 import type { Device, SharedFolder } from "@/types";
 
@@ -366,6 +367,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               the viewport with flex-1 while taller content still scrolls */}
           <div className="mx-auto flex min-h-full w-full max-w-[1400px] flex-col p-4 sm:p-6 lg:p-8">{children}</div>
         </main>
+        <ClipboardFab />
       </div>
     </div>
   );

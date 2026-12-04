@@ -296,7 +296,7 @@ def test_search_files_accepts_path_scope():
     validate_steps(steps)
 
 
-def test_browse_search_includes_folders():
+def test_browse_search_includes_folders(monkeypatch):
     """_browse_search must return matching dirs as is_dir hits."""
     import asyncio
     import app.api.files as fapi
@@ -312,7 +312,7 @@ def test_browse_search_includes_folders():
              "path": r"C:\D\x.txt"},
         ]}
 
-    fapi.dispatch = fake_dispatch  # type: ignore[assignment]
+    monkeypatch.setattr(fapi, "dispatch", fake_dispatch)
     rows = asyncio.run(_browse_search("dev1", r"C:\D", "adob", None))
     names = {(r["name"], r["is_dir"]) for r in rows}
     assert ("Adobe", True) in names and ("AdobeHelp.air", False) in names
