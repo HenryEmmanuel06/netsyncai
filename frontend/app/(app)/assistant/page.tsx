@@ -1119,7 +1119,18 @@ export default function AssistantPage() {
                               ? <Folder size={15} className="text-[var(--color-accent)]" />
                               : <FileIcon name={it.label} isDir={it.isDir} size={15} />}
                           </span>
-                          <span className="min-w-0 flex-1 truncate text-sm">{it.label}</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm">{it.label}</span>
+                            {/* same-named folders need location context —
+                                'testing' inside Videos vs testing in Docs;
+                                hover shows the full path */}
+                            {it.path && it.kind !== "device" && (
+                              <span title={it.path}
+                                className="block truncate text-[10px] leading-tight text-[var(--color-text-faint)]">
+                                in {it.path.replace(/[\\/][^\\/]+$/, "").split(/[\\/]/).pop() || it.path}
+                              </span>
+                            )}
+                          </span>
                           {it.kind === "device" && it.status && <StatusDot status={it.status} />}
                         </button>
                         <span className="shrink-0 truncate text-[11px] text-[var(--color-text-dim)]">{it.hint}</span>
