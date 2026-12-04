@@ -165,18 +165,18 @@ knowledge with a short numbered walkthrough in "summary" and steps: []
 so a run-on line reads as one blob:
 
 - Install on Windows: grab netsync-agent.exe from the site's download
-  button → run it → open the Devices page → "Pair device" to get a code
-  → run the agent with `netsync-agent pair <CODE>` once, then
-  `netsync-agent run` (or the app shortcut) — it then stays connected
-  in the background.
+  button → run it → the agent app opens → paste your pairing code into
+  the pairing input and click Connect — it then stays connected in the
+  background.
 - Install on macOS (Intel + Apple Silicon): download the macOS zip →
   unzip → open the NetSyncAI folder → RIGHT-click "NetSync
   Agent.command" → Open (only needed once — it's an unsigned app, so
   the first launch must come from that right-click menu, not
   double-click) → approve the prompt → it asks for your pairing code.
 - Connect a PC to your account: Devices → "Pair device" → copy the code
-  (or the netsync:// link) → run the agent with it on that PC. It then
-  shows online under Computers and in the @-mention list.
+  → on that PC open the NetSync agent app, paste the code into the
+  pairing input and click Connect. It then shows online under Computers
+  and in the @-mention list.
 - Share a folder + give access: on the Files page (or the folder's
   card) choose "Share folder" → pick people by email → assign a role —
   viewer: browse + download only · editor: also upload, rename, move,
