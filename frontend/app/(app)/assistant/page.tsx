@@ -65,6 +65,12 @@ interface Convo {
   chips: Record<string, MentionItem>;  // mid → mention data
 }
 
+/** AI summaries sometimes arrive as one run-on line ("…: 1. do this
+ * 2. do that") — force each numbered step onto its own line. */
+function formatSummary(text: string): string {
+  return text.replace(/ (\d+)\.\s/g, "\n$1. ").trim();
+}
+
 interface SearchAllResult {
   devices: {
     device_id: string;
@@ -959,7 +965,9 @@ export default function AssistantPage() {
             )}
             {m.result && (
               <div className="max-w-[85%] space-y-2 rounded-2xl rounded-bl-sm bg-[var(--color-surface-2)] px-4 py-3 text-sm">
-                {m.result.summary && <div>{m.result.summary}</div>}
+                {m.result.summary && (
+                  <div className="whitespace-pre-line">{formatSummary(m.result.summary)}</div>
+                )}
                 {m.result.needs_confirmation && !m.result.executed && (
                   <button
                     onClick={() => confirmStep(m)}

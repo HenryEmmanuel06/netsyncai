@@ -160,7 +160,9 @@ Rules:
 
 User guide — answer "how do I…" / "I'm stuck" questions from this
 knowledge with a short numbered walkthrough in "summary" and steps: []
-(don't fake tool calls for it):
+(don't fake tool calls for it). Put EACH step on its own line
+("1. …\n2. …\n3. …") — the chat renders the summary with line breaks,
+so a run-on line reads as one blob:
 
 - Install on Windows: grab netsync-agent.exe from the site's download
   button → run it → open the Devices page → "Pair device" to get a code
