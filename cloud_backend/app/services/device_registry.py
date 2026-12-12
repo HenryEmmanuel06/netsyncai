@@ -183,6 +183,15 @@ class DeviceStore(Protocol):
         the count stored. Chats not in `convs` are deleted."""
         ...
 
+    # ── admin ───────────────────────────────────────────────────────────
+    async def is_admin(self, email: str) -> bool: ...
+    async def admin_overview(self) -> dict:
+        """Site-wide counters + recent activity for the admin dashboard."""
+        ...
+    async def admin_users(self) -> list[dict]:
+        """Every profile with device counts."""
+        ...
+
     # ── access requests + user blocking ───────────────────────────────────
     async def request_access(self, requester_id: str, folder_id: str, role: str) -> dict: ...
     async def list_access_requests(self, user_id: str, direction: str) -> list[dict]: ...
@@ -453,6 +462,44 @@ class InMemoryDeviceStore:
             self._ai_chats = {}
         self._ai_chats[user_id] = [dict(c) for c in convs]
         return len(convs)
+
+    async def is_admin(self, email: str) -> bool:
+        return email in getattr(self, "_admins", set())
+
+    async def admin_overview(self) -> dict:
+        devs = list(self._devices.values())
+        online = [d for d in devs
+                  if (d.get("status") or "").lower() in ("online", "connected")]
+        return {
+            "users": len(self._emails),
+            "devices": len(devs),
+            "devices_online": len(online),
+            "users_online": len({d.get("owner_id") for d in online}),
+            "shared_folders": len(getattr(self, "_shares", {})),
+            "access_grants": len(getattr(self, "_grants", {})),
+            "sync_sessions": len(getattr(self, "_sync", {})),
+            "clipboard_items": len(getattr(self, "_clipboard", {})),
+            "ai_chats": sum(len(v) for v in
+                            getattr(self, "_ai_chats", {}).values()),
+            "activity": getattr(self, "_activity", [])[:30],
+        }
+
+    async def admin_users(self) -> list[dict]:
+        out = []
+        for uid, email in self._emails.items():
+            devs = [d for d in self._devices.values()
+                    if d.get("owner_id") == uid]
+            out.append({
+                "id": uid, "email": email,
+                "display_name": (getattr(self, "_prefs", {}).get(uid) or {})
+                                .get("display_name", ""),
+                "devices": len(devs),
+                "devices_online": sum(
+                    1 for d in devs
+                    if (d.get("status") or "").lower() in
+                       ("online", "connected")),
+            })
+        return out
 
     async def redeem_pairing(
         self, code: str, agent_version: str | None,

@@ -9,6 +9,7 @@ Pairing codes and device credentials are stored only as SHA-256 hashes.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import secrets
@@ -520,6 +521,81 @@ class SupabaseDeviceStore:
         r = await self._client.delete("/ai_chats", params=params)
         r.raise_for_status()
         return len(rows)
+
+    # ── admin ───────────────────────────────────────────────────────────
+
+    async def is_admin(self, email: str) -> bool:
+        r = await self._client.get(
+            "/admin_users",
+            params={"email": f"eq.{email}", "select": "email"})
+        r.raise_for_status()
+        return len(r.json()) == 1
+
+    @staticmethod
+    async def _count(client, table: str) -> int:
+        r = await client.get(f"/{table}", params={"select": "id"})
+        r.raise_for_status()
+        return len(r.json())
+
+    async def admin_overview(self) -> dict:
+        devs_r, users, folders, grants, syncs, clips, chats, activity = (
+            await asyncio.gather(
+                self._client.get(
+                    "/devices",
+                    params={"select": "id,owner_id,status"}),
+                self._count(self._client, "profiles"),
+                self._count(self._client, "shared_folders"),
+                self._count(self._client, "folder_permissions"),
+                self._count(self._client, "sync_sessions"),
+                self._count(self._client, "shared_clipboard"),
+                self._count(self._client, "ai_chats"),
+                self._client.get(
+                    "/activity_logs",
+                    params={"order": "created_at.desc", "limit": "30"}),
+            ))
+        devs_r.raise_for_status()
+        activity.raise_for_status()
+        devs = devs_r.json()
+        online = [d for d in devs
+                  if (d.get("status") or "").lower() in
+                     ("online", "connected")]
+        return {
+            "users": users,
+            "devices": len(devs),
+            "devices_online": len(online),
+            "users_online": len({d.get("owner_id") for d in online}),
+            "shared_folders": folders,
+            "access_grants": grants,
+            "sync_sessions": syncs,
+            "clipboard_items": clips,
+            "ai_chats": chats,
+            "activity": activity.json(),
+        }
+
+    async def admin_users(self) -> list[dict]:
+        profs_r, devs_r = await asyncio.gather(
+            self._client.get(
+                "/profiles",
+                params={"select": "id,email,display_name,created_at"}),
+            self._client.get(
+                "/devices",
+                params={"select": "id,owner_id,status"}))
+        profs_r.raise_for_status()
+        devs_r.raise_for_status()
+        devs = devs_r.json()
+        by_owner: dict[str, list[dict]] = {}
+        for d in devs:
+            by_owner.setdefault(d.get("owner_id"), []).append(d)
+        out = []
+        for p in profs_r.json():
+            mine = by_owner.get(p["id"], [])
+            out.append({**p,
+                "devices": len(mine),
+                "devices_online": sum(
+                    1 for d in mine
+                    if (d.get("status") or "").lower() in
+                       ("online", "connected"))})
+        return out
 
     async def verify_device_credential(self, device_id: str, credential: str) -> bool:
         r = await self._client.get(

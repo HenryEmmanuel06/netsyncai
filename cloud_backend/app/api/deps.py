@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.security.jwt import AuthContext, AuthError, verify_token
 from app.services.device_registry import DeviceStore, InMemoryDeviceStore
 from app.services.supabase_store import SupabaseDeviceStore
-from app.errors import http_401
+from app.errors import http_401, http_403
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -41,6 +41,16 @@ async def current_auth(
     # self-heal: users who signed up before migrations/trigger lack a
     # profiles row, which 409s every FK'd write (pairing, devices, tags…)
     await store.ensure_profile(auth.user_id, auth.email)
+    return auth
+
+
+async def admin_auth(
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+) -> AuthContext:
+    """Admin-gated routes — the caller's email must sit in admin_users."""
+    if not auth.email or not await store.is_admin(auth.email):
+        raise http_403("admin access only")
     return auth
 
 

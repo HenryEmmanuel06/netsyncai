@@ -383,6 +383,18 @@ function Shell({ children }: { children: React.ReactNode }) {
 
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const auth = useAuth();
+  const router = useRouter();
+  // admins get a dedicated dashboard, not the normal app shell
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!auth.ready || !auth.token) return;
+    apiFetch<{ is_admin?: boolean }>("/api/v1/me/preferences", auth.token)
+      .then((r) => setIsAdmin(!!r.is_admin))
+      .catch(() => setIsAdmin(false));
+  }, [auth.ready, auth.token]);
+  useEffect(() => {
+    if (isAdmin) router.replace("/admin");
+  }, [isAdmin, router]);
   if (!auth.configured) {
     return (
       <div className="flex min-h-screen items-center justify-center p-8">
@@ -393,7 +405,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       </div>
     );
   }
-  if (!auth.ready) {
+  if (!auth.ready || isAdmin === null || isAdmin) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <span className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-[var(--color-border)] border-t-[var(--color-primary)]" />

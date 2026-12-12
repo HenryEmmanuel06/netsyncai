@@ -106,7 +106,8 @@ async def get_preferences(
     store: DeviceStore = Depends(get_device_store),
 ):
     prefs = await store.get_preferences(auth.user_id)
-    return {**prefs, "email": auth.email, "user_id": auth.user_id}
+    return {**prefs, "email": auth.email, "user_id": auth.user_id,
+            "is_admin": bool(auth.email) and await store.is_admin(auth.email)}
 
 
 @router.put("/me/preferences")
