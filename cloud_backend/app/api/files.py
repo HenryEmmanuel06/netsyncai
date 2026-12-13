@@ -11,7 +11,9 @@ from __future__ import annotations
 import asyncio
 import functools
 import hashlib
+import inspect
 import logging
+import typing
 import uuid
 from pathlib import Path
 
@@ -105,6 +107,16 @@ def _map_errors(fn):
             raise http_409("agent did not respond in time")
         except CommandFailed as exc:
             raise http_409(exc.error)
+    # the wrapper's globals are files.py's — when FastAPI resolves string
+    # annotations it can't see request models defined in OTHER modules
+    # (lan.py's TransferToRequest) and silently degrades the body to a
+    # query param → every call 422s. Pin the fully-resolved signature.
+    sig = inspect.signature(fn)
+    hints = typing.get_type_hints(fn)
+    wrapper.__signature__ = sig.replace(
+        parameters=[p.replace(annotation=hints.get(p.name, p.annotation))
+                    for p in sig.parameters.values()],
+        return_annotation=hints.get("return", sig.return_annotation))
     return wrapper
 
 

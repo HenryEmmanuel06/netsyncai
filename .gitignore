@@ -35,4 +35,7 @@ Thumbs.db
 # Inno Setup output
 installer/Output/
 
-# macOS bundle: keep mac_bundle/ tracked — the release workflow packs it`r`n# into the zip+DMG; only the built archives stay ignored`r`nnetsync-agent-macos*.zip`r`n*.dmg`r`n
+# macOS bundle: keep mac_bundle/ tracked â€” the release workflow packs it
+# into the zip+DMG; only the built archives stay ignored
+netsync-agent-macos*.zip
+*.dmg
