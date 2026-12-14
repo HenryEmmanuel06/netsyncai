@@ -406,6 +406,42 @@ def test_create_folder_name_should_be_phrasing():
     assert steps[0].args["path"].replace("/", "\\").endswith("Docs\\reports")
 
 
+def test_destination_mention_does_not_scope_search():
+    """'copy files with ibeh to @new ai folder' — @folder is the
+    DESTINATION; the search must stay device-wide or it finds nothing."""
+    from app.ai.planner import resolve_mentions
+    steps = [PlanStep(tool="search_files", args={"query": "ibeh"})]
+    resolve_mentions(steps, [
+        {"ref": "@new ai folder", "kind": "folder", "device_name": "PC",
+         "path": r"C:\u\Downloads\new ai folder", "access": "editor"},
+    ], "copy any file that contain ibeh and add them to @new ai folder")
+    assert "path" not in steps[0].args
+
+
+def test_literal_ref_arg_swapped_for_path():
+    """Model wrote dst='@new ai folder' verbatim — becomes the path."""
+    from app.ai.planner import resolve_mentions
+    steps = [PlanStep(tool="copy_file",
+                      args={"src": r"C:\a\b.pdf",
+                            "dst": "@new ai folder"})]
+    resolve_mentions(steps, [
+        {"ref": "@new ai folder", "kind": "folder", "device_name": "PC",
+         "path": r"C:\u\Downloads\new ai folder", "access": "editor"},
+    ], "copy @b.pdf to @new ai folder")
+    assert steps[0].args["dst"] == r"C:\u\Downloads\new ai folder"
+
+
+def test_source_folder_still_scopes_search():
+    """'files containing ub in @Downloads' — source folder scopes fine."""
+    from app.ai.planner import resolve_mentions
+    steps = [PlanStep(tool="search_files", args={"query": "ub"})]
+    resolve_mentions(steps, [
+        {"ref": "@Downloads", "kind": "folder", "device_name": "PC",
+         "path": r"C:\u\Downloads", "access": "owner"},
+    ], "show me files that contains ub in @Downloads")
+    assert steps[0].args["path"] == r"C:\u\Downloads"
+
+
 def test_excel_category_becomes_exts_marker():
     """'only excel files' → xls/xlsx only."""
     from app.ai.planner import resolve_mentions

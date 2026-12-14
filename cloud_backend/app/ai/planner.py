@@ -168,6 +168,14 @@ Rules:
   machine → send_between {path:"$prev.out_path", dest_device:<name>,
   dest_path:<folder path>}. Without a destination the result stays
   beside the original — never guess an absolute path.
+- Batch ops — "copy/move/download every file containing X to @Folder"
+  → [search_files {query:"X"}, copy_file {src:"$prev.results",
+  dst:<the destination folder's path>}]. "$prev.results" runs the
+  step once per search hit — NEVER plan a fixed number of copies and
+  never scope the search to the destination folder.
+- Copy keeps the original (copy_file), move removes it (move_file),
+  and cross-machine transfers use send_between — same semantics as
+  manual copy/paste and cut/paste.
 - Move and copy semantics — "copy" keeps the original, "move" removes
   it. Same computer → copy_file or move_file on that device (src is the
   file's path, dst the target folder). Different computers:
@@ -325,6 +333,12 @@ PATH_ARG_TOOLS = {
     "delete_file", "create_folder", "convert_document",
 }
 
+# "…copy/add/save/move them to @Folder" — the folder mention is the
+# DESTINATION, not the place to search; it must not scope a search
+_DEST_VERB = re.compile(
+    r"(?:copy|move|add|save|send|put|transfer|paste)\w*\b[^@]{0,60}?"
+    r"(?:to|into|inside|in)\s*@", re.I)
+
 
 def _guess_query(prompt: str) -> str | None:
     """'files named proposals' → 'proposals';
@@ -417,6 +431,14 @@ def resolve_mentions(
 
     for s in steps:
         used: dict | None = None
+        for k, v in list(s.args.items()):
+            # the model may write the literal "@ref" as an arg — swap it
+            # for the mention's real path
+            if isinstance(v, str) and v.startswith("@"):
+                hit = next((m for m in mentions
+                            if m.get("ref", "").lower() == v.lower()), None)
+                if hit and hit.get("path"):
+                    s.args[k] = hit["path"]
         if s.tool == "search_files":
             if "query" not in s.args:
                 s.args["query"] = _guess_query(prompt) or ""
@@ -442,10 +464,13 @@ def resolve_mentions(
                             and _EXT_WORD.fullmatch(base[:-1]) else None)
                         if cand:
                             s.args["ext"], s.args["query"] = cand, ""
-            # a @folder mention also scopes the search to that folder
+            # a @folder mention also scopes the search to that folder —
+            # unless it's the DESTINATION ("copy matching files to @X"),
+            # where scoping to it returns nothing
             if d and "path" not in s.args:
-                s.args["path"] = d["path"]
-                used = used or d
+                if not _DEST_VERB.search(prompt or ""):
+                    s.args["path"] = d["path"]
+                    used = used or d
         if s.tool in PATH_ARG_TOOLS and "path" not in s.args:
             used = f or d
             if used:

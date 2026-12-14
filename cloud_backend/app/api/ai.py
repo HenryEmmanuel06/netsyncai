@@ -18,6 +18,7 @@ import logging
 import re
 import time
 import uuid
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, Response
 
@@ -73,6 +74,14 @@ SYNC_CONTROL = {"start_sync", "pause_sync", "resume_sync", "stop_sync"}
 
 
 _REF_RE = re.compile(r"\$(\d+|prev)\.(\w+)$")
+# "$prev.results" / "$0.results" — batch ref: run the step once per
+# hit an earlier search returned (copy/move every match)
+_FAN_RE = re.compile(r"\$(\d+|prev)\.results$")
+
+
+def _fan_key(args: dict) -> str | None:
+    return next((k for k, v in args.items()
+                 if isinstance(v, str) and _FAN_RE.fullmatch(v)), None)
 
 
 def _match_device(by_name: dict[str, str], name: str) -> tuple[str | None, int]:
@@ -360,9 +369,26 @@ async def run_task(
             entry = PlanStepOut(device=dev_name or step.device, tool=step.tool,
                                 args=step.args, description=step.description)
             try:
+                # "$prev.results" / "$N.results" — batch ref: the step
+                # runs once per hit an earlier search returned. Kept as
+                # a literal here (it expands to a list of arg-sets, not
+                # one path); each run is permission-checked + dispatched
+                # in the fan branch below.
+                fk = _fan_key(step.args)
+                fan = None
+                if fk:
+                    mm = _FAN_RE.fullmatch(step.args[fk])
+                    idx = (len(out) - 1 if mm.group(1) == "prev"
+                           else int(mm.group(1)))
+                    hits = ((out[idx].result or {}).get("results", [])
+                            if 0 <= idx < len(out)
+                            and isinstance(out[idx].result, dict) else [])
+                    fan = [{**step.args, fk: h["path"]}
+                           for h in hits if h.get("path")]
                 # "$prev.out_path"-style refs resolve against earlier results —
                 # before the permission check so it sees the real path
-                step.args = _resolve_refs(step.args, out)
+                if fan is None:
+                    step.args = _resolve_refs(step.args, out)
                 entry.args = step.args
             except PlanError as exc:
                 entry.ok, entry.error = False, str(exc)
@@ -376,8 +402,11 @@ async def run_task(
                 out.append(entry)
                 stop = True
                 break
-            denial, roots = await _check_step_permissions(
-                store, auth.user_id, step, device_id, colleague_ids)
+            # batch steps are permission-checked per hit at dispatch
+            denial, roots = ((None, []) if fan is not None
+                             else await _check_step_permissions(
+                                 store, auth.user_id, step,
+                                 device_id, colleague_ids))
             if denial:
                 entry.ok, entry.error = False, denial
                 out.append(entry)
@@ -442,6 +471,39 @@ async def run_task(
                         except CommandFailed:
                             info = {}
                         entry.result = {**status, **info}
+                    elif fan is not None:
+                        # batch run — every hit gets the op applied;
+                        # failures land in "errors" alongside successes
+                        items, errors = [], []
+                        for run_args in fan:
+                            try:
+                                run_args = _resolve_refs(run_args, out)
+                            except PlanError:
+                                pass
+                            denial2, _ = await _check_step_permissions(
+                                store, auth.user_id,
+                                SimpleNamespace(
+                                    tool=step.tool, args=run_args),
+                                device_id, colleague_ids)
+                            if denial2:
+                                errors.append(denial2)
+                                continue
+                            try:
+                                items.append(await dispatch(
+                                    device_id, step.tool, run_args,
+                                    timeout=60))
+                            except (DeviceOffline, CommandTimeout,
+                                    CommandFailed) as exc2:
+                                errors.append(
+                                    getattr(exc2, "error", str(exc2)))
+                        entry.result = {"count": len(items),
+                                        "items": items,
+                                        "errors": errors}
+                        entry.ok = bool(items)
+                        if not items:
+                            entry.error = (errors[0] if errors
+                                           else "no files matched — "
+                                                "nothing to do")
                     else:
                         entry.result = await dispatch(
                             device_id, step.tool, args, timeout=60)
@@ -456,6 +518,12 @@ async def run_task(
                             r for r in entry.result.get("results", [])
                             if (r.get("ext") or "").lower() in exts]
                 entry.ok = True
+                if fan is not None and not (
+                        entry.result or {}).get("items"):
+                    entry.ok = False
+                    entry.error = (
+                        (entry.result or {}).get("errors")
+                        or ["no files matched — nothing to do"])[0]
             except DeviceOffline:
                 entry.ok, entry.error = False, "device is offline"
                 out.append(entry)
