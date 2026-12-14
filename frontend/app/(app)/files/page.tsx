@@ -550,6 +550,18 @@ function FilesInner() {
   }
 
   const PREVIEW_RE = /\.(png|jpe?g|gif|webp|svg|bmp|pdf|mp4|webm|mov|mp3|wav|ogg|m4a|txt|md|json|csv|html?|log)$/i;
+  // the relay serves octet-stream — an untyped blob URL gets DOWNLOADED
+  // (uuid-named file) instead of rendered, so stamp the real type on
+  const PREVIEW_MIME: Record<string, string> = {
+    png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+    gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
+    bmp: "image/bmp", pdf: "application/pdf",
+    mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime",
+    mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", m4a: "audio/mp4",
+    txt: "text/plain", md: "text/plain", json: "text/plain",
+    csv: "text/plain", html: "text/plain", htm: "text/plain",
+    log: "text/plain",
+  };
   const [openConfirm, setOpenConfirm] = useState<RemoteFileEntry | null>(null);
 
   async function openEntry(e: RemoteFileEntry) {
@@ -572,7 +584,12 @@ function FilesInner() {
     // ask before downloading
     if (PREVIEW_RE.test(e.name)) {
       const blob = await fetchBlob(e);
-      if (blob) window.open(URL.createObjectURL(blob), "_blank");
+      if (blob) {
+        const ext = fileExt(e.name).slice(1).toLowerCase();
+        const typed = new Blob([blob],
+          { type: PREVIEW_MIME[ext] ?? "application/octet-stream" });
+        window.open(URL.createObjectURL(typed), "_blank");
+      }
       return;
     }
     setOpenConfirm(e);
