@@ -374,8 +374,10 @@ async def compress(
         device_id, "compress_image",
         _owner_args(
             {"path": req.path, "keep_original": req.keep_original,
-             # the account key only ever travels to the owner's own agents
-             "api_key": settings.tinify_api_key if owned else ""},
+             # the key rides to any platform-registered agent whose
+             # device authorized the op — a colleague compressing on a
+             # shared device gets the real engine too, not the fallback
+             "api_key": settings.tinify_api_key},
             owned),
     )
     await log_activity(store, auth.user_id, "file.compressed",

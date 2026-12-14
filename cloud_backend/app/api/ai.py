@@ -442,11 +442,10 @@ async def _execute_steps(
                         args["new_name"] = _guard_rename(
                             args.get("path", ""), args.get("new_name", ""))
                         entry.args = args
-                    if (step.tool == "compress_image"
-                            and device_id not in colleague_ids):
-                        # the account key only ever travels to the
-                        # owner's own agents — a colleague device falls
-                        # back to the agent's local compressor
+                    if step.tool == "compress_image":
+                        # key supplied for any authorized compress —
+                        # destination gating stays enforced; TinyPNG
+                        # parity for colleagues, not the weak fallback
                         args["api_key"] = settings.tinify_api_key
                     scope = (args.pop("path", None)
                              if step.tool == "search_files" else None)

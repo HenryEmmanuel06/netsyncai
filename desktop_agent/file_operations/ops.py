@@ -565,22 +565,54 @@ async def _tinify(raw: bytes, key: str) -> bytes:
 
 def _pillow_shrink(src: Path) -> bytes:
     """Always-available local squeeze — lossy quality for jpg/webp,
-    optimized re-encode for png and the rest."""
+    optimized re-encode for png and the rest. Two passes on the lossy
+    formats: a conservative encode, then a stronger squeeze if the first
+    one didn't beat the original's size."""
     import io
     from PIL import Image
 
     ext = src.suffix.lower()
     img = Image.open(src)
     img.load()
-    buf = io.BytesIO()
+    before = src.stat().st_size
+    best = b""
+
+    def _try(save) -> bytes:
+        buf = io.BytesIO()
+        save(buf)
+        return buf.getvalue()
+
     if ext in (".jpg", ".jpeg"):
-        img.convert("RGB").save(buf, "JPEG", quality=75, optimize=True,
-                                progressive=True)
+        for q in (72, 60):
+            data = _try(lambda b, q=q: img.convert("RGB").save(
+                b, "JPEG", quality=q, optimize=True, progressive=True,
+                subsampling=2))
+            if not best or len(data) < len(best):
+                best = data
+            if len(best) < before:
+                break
     elif ext == ".webp":
-        img.save(buf, "WEBP", quality=75, method=6)
+        for q in (72, 60):
+            data = _try(lambda b, q=q: img.save(
+                b, "WEBP", quality=q, method=6))
+            if not best or len(data) < len(best):
+                best = data
+            if len(best) < before:
+                break
     else:
-        img.save(buf, img.format or "PNG", optimize=True)
-    return buf.getvalue()
+        # PNG & friends — lossless re-encode only (no quality knob);
+        # a 8-bit palette conversion helps photos saved as png
+        data = _try(lambda b: img.save(
+            b, img.format or "PNG", optimize=True))
+        try:
+            pal = img.convert("P", palette=Image.ADAPTIVE, colors=256)
+            pal.save(buf2 := io.BytesIO(), "PNG", optimize=True)
+            if len(buf2.getvalue()) < len(data):
+                data = buf2.getvalue()
+        except Exception:
+            pass
+        best = data
+    return best
 
 
 async def op_compress_image(ctx: AgentContext, args: dict) -> dict:

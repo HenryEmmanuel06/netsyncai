@@ -1,11 +1,11 @@
-"""Build/runtime configuration resolution for the agent.
+﻿"""Build/runtime configuration resolution for the agent.
 
 The shipped exe can't rely on a .env file. Priority order:
 
   1. explicit --coordinator / --data-dir CLI flags
   2. values saved at pair time (agent_settings table)
   3. NETSYNC_COORDINATOR_URL / NETSYNC_DATA_DIR env vars
-  4. build_config.json bundled into the exe by PyInstaller — THIS is how
+  4. build_config.json bundled into the exe by PyInstaller â€” THIS is how
      a released agent learns the production backend URL. Edit this file
      (or pass --coordinator) for local dev; the release build sets it to
      the Render URL before running pyinstaller.
@@ -19,7 +19,7 @@ import os
 import sys
 from pathlib import Path
 
-AGENT_VERSION = "0.4.24"
+AGENT_VERSION = "0.4.25"
 
 
 def _config_path() -> Path | None:
@@ -49,7 +49,7 @@ def default_coordinator() -> str:
 
 
 def coordinator_candidates(saved: str | None = None) -> list[str]:
-    """Failover order: the configured URL → bundled fallback URLs (e.g. a
+    """Failover order: the configured URL â†’ bundled fallback URLs (e.g. a
     self-hosted backup backend). The agent rotates through them on
     connection failures; the primary is always tried first."""
     urls = [saved or default_coordinator()]
