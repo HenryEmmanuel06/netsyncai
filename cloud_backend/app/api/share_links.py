@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from app.api.deps import current_auth, get_device_store
@@ -87,6 +88,29 @@ async def revoke_link(
     return {"revoked": link_id}
 
 
+def _password_page(*, bad: bool) -> HTMLResponse:
+    """Standalone unlock page for password links — the copied URL keeps
+    the secret OUT of itself, so this is how a recipient gets in."""
+    return HTMLResponse(content=f"""<!doctype html><html><head>
+<meta charset="utf-8"><title>NetSync link</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{{font-family:system-ui,-apple-system,sans-serif;background:#0e0e13;color:#e4e4e7;display:grid;place-items:center;min-height:100vh;margin:0}}
+.card{{background:#17171f;border:1px solid #27272f;border-radius:14px;padding:28px;width:min(380px,90vw)}}
+h1{{font-size:16px;margin:0 0 6px}}p{{color:#8b8b98;font-size:13px;margin:0 0 18px}}
+input{{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #2e2e38;background:#0e0e13;color:#fff;font-size:14px}}
+button{{width:100%;margin-top:12px;padding:10px;border:0;border-radius:8px;background:#7c5cff;color:#fff;font-weight:600;cursor:pointer;font-size:14px}}
+.err{{color:#f87171;font-size:12px;margin-top:10px}}
+</style></head><body><div class="card">
+<h1>This file is password protected</h1>
+<p>Enter the password the owner gave you to download it.</p>
+<form method="get">
+  <input type="password" name="password" placeholder="Password" autofocus required>
+  <button>Unlock &amp; download</button>
+</form>{"<div class='err'>Wrong password — try again.</div>" if bad else ""}
+</div></body></html>""", status_code=403 if bad else 200)
+
+
 @router.get("/public/share/{link_id}")
 @_map_errors
 async def public_download(
@@ -108,10 +132,13 @@ async def public_download(
     if exp < datetime.now(timezone.utc):
         raise http_404("link expired")
     if row.get("password_hash"):
-        if not password:
-            raise http_403("password required")
-        if hashlib.sha256(password.encode()).hexdigest() != row["password_hash"]:
-            raise http_403("wrong password")
+        ok = bool(password) and (
+            hashlib.sha256(password.encode()).hexdigest()
+            == row["password_hash"])
+        if not ok:
+            # a browser hits this directly — show a password prompt
+            # page, not a raw 403 body
+            return _password_page(bad=bool(password))
 
     transfer_id = str(uuid.uuid4())
     queue = transfers.register(transfer_id)

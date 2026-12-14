@@ -584,9 +584,9 @@ function FilesInner() {
             password: linkPwd || undefined,
           }),
         });
-      setLinkResult(
-        `${activeUrl()}/api/v1/public/share/${r.id}` +
-        (linkPwd ? `?password=${encodeURIComponent(linkPwd)}` : ""));
+      // the password is deliberately NOT embedded in the URL — share it
+      // separately or anyone holding the link has it too
+      setLinkResult(`${activeUrl()}/api/v1/public/share/${r.id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "couldn't create the link");
     } finally { setLinkBusy(false); }
@@ -1726,6 +1726,7 @@ function FilesInner() {
               <p className="mt-2 text-[11px] text-[var(--color-text-faint)]">
                 Anyone with this link can download the file — no account needed.
                 The source device must be online when they use it.
+                {linkPwd ? " Send them the password separately — it isn't in the link." : ""}
               </p>
             </>
           ) : (
