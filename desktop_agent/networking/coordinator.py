@@ -92,6 +92,9 @@ async def _run_command(ctx, env: Envelope, send) -> None:
     try:
         if handler is None:
             raise OpDenied(f"unknown tool: {cmd.tool}")
+        # the cloud marks owner-issued ops — folder access levels gate
+        # colleagues, never the device's own owner
+        ctx.owner_op = bool((cmd.args or {}).pop("_owner_op", False))
         result = await handler(ctx, cmd.args)
         payload = {"task_id": cmd.task_id, "step_id": cmd.step_id,
                    "ok": True, "result": result}

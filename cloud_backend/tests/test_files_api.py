@@ -60,7 +60,7 @@ async def test_convert_forwards_target_format(client, auth_headers, monkeypatch)
     calls = []
 
     async def fake_authorize(*a, **k):
-        return None
+        return dev, True
 
     async def fake_dispatch(device_id, tool, args, timeout=30.0):
         calls.append((tool, args))
@@ -71,7 +71,8 @@ async def test_convert_forwards_target_format(client, auth_headers, monkeypatch)
     r = await client.post(f"/api/v1/devices/{dev['id']}/convert",
                           json={"path": "C:\\a.pdf", "to": "PPTX"}, headers=auth_headers)
     assert r.status_code == 200
-    assert calls == [("convert_document", {"path": "C:\\a.pdf", "to": "pptx"})]
+    assert calls == [("convert_document", {"path": "C:\\a.pdf", "to": "pptx",
+                                          "_owner_op": True})]
 
 
 async def test_search_passes_limit_and_truncates(client, auth_headers, monkeypatch):

@@ -26,7 +26,7 @@ from app.ai.planner import (
     PlanError, dedupe_steps, generate_plan, needs_confirmation,
 )
 from app.api.deps import current_auth, get_device_store
-from app.api.files import _guard_rename
+from app.api.files import _guard_rename, _owner_args
 from app.core.config import settings
 from app.errors import http_404, http_422
 from app.networking import transfers
@@ -170,7 +170,8 @@ async def _check_step_permissions(
     return None, roots
 
 
-async def _relay_file(src_id: str, dst_id: str, args: dict) -> dict:
+async def _relay_file(src_id: str, dst_id: str, args: dict,
+                      *, dst_owner: bool = False) -> dict:
     """Device→device copy: the source streams download_file chunks through
     the relay (meta.dest_device) while send_file on the target writes them.
     Chunks never sit in backend memory — pure forwarding."""
@@ -179,7 +180,8 @@ async def _relay_file(src_id: str, dst_id: str, args: dict) -> dict:
     transfers.register(tid)
     recv = asyncio.create_task(dispatch(
         dst_id, "send_file",
-        {"path": args["dest_path"], "transfer_id": tid, "name": name},
+        _owner_args({"path": args["dest_path"], "transfer_id": tid,
+                     "name": name}, dst_owner),
         timeout=TRANSFER_TIMEOUT))
     send = asyncio.create_task(dispatch(
         src_id, "download_file",
@@ -432,7 +434,8 @@ async def run_task(
                                 "the destination isn't inside a folder "
                                 "shared with you")
                     entry.result = await _relay_file(
-                        device_id, dst_id, step.args)
+                        device_id, dst_id, step.args,
+                        dst_owner=dst_id not in colleague_ids)
                 elif step.tool == "download_file":
                     # like the REST download: a transfer_id + queue ride
                     # along, but the bytes land in a one-shot chat link
@@ -451,7 +454,8 @@ async def run_task(
                     # _exts/_ext_label are backend-only markers from the
                     # planner heal (category searches like "documents") —
                     # never sent to the agent; results are filtered here
-                    args = dict(step.args)
+                    args = _owner_args(
+                        dict(step.args), device_id not in colleague_ids)
                     if step.tool == "rename_file":
                         args["new_name"] = _guard_rename(
                             args.get("path", ""), args.get("new_name", ""))
@@ -488,6 +492,9 @@ async def run_task(
                                 run_args = _resolve_refs(run_args, out)
                             except PlanError:
                                 pass
+                            run_args = _owner_args(
+                                run_args,
+                                device_id not in colleague_ids)
                             denial2, _ = await _check_step_permissions(
                                 store, auth.user_id,
                                 SimpleNamespace(

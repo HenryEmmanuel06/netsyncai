@@ -186,10 +186,11 @@ async def convert_document(
     """Ask the agent to convert a file to another format (images via
     Pillow, documents via LibreOffice). Writes a sibling file — requires
     upload-level permission."""
-    await _authorize(device_id, auth, store, body.path, PERM_UPLOAD)
+    _, owned = await _authorize(device_id, auth, store, body.path, PERM_UPLOAD)
     to = body.to.lower()
     result = await dispatch(device_id, "convert_document",
-                            {"path": body.path, "to": to}, timeout=200)
+                            _owner_args({"path": body.path, "to": to}, owned),
+                            timeout=200)
     await log_activity(store, auth.user_id, "file.converted",
                        device_id=device_id, target=body.path,
                        metadata={"to": to})
@@ -300,6 +301,13 @@ async def search(
     return SearchResponse(query=q, results=results[:limit])
 
 
+def _owner_args(args: dict, owned: bool) -> dict:
+    """Mark ops the device OWNER issued — the agent bypasses the
+    colleague-level read/write gate for them. A colleague-issued op
+    still respects the folder's access level."""
+    return {**args, "_owner_op": True} if owned else args
+
+
 def _guard_rename(path: str, new_name: str) -> str:
     """Renames change the stem only — the extension is immutable.
     Omitted → the original suffix is appended; different → CommandFailed
@@ -322,11 +330,11 @@ async def rename(
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
-    await _authorize(device_id, auth, store, req.path, PERM_RENAME)
+    _, owned = await _authorize(device_id, auth, store, req.path, PERM_RENAME)
     new_name = _guard_rename(req.path, req.new_name.strip())
     result = await dispatch(
         device_id, "rename_file",
-        {"path": req.path, "new_name": new_name},
+        _owner_args({"path": req.path, "new_name": new_name}, owned),
     )
     await log_activity(store, auth.user_id, "file.renamed", device_id=device_id,
                        target=req.path, metadata={"new_name": new_name})
@@ -346,9 +354,11 @@ async def compress(
         device_id, auth, store, req.path, PERM_UPLOAD)
     result = await dispatch(
         device_id, "compress_image",
-        {"path": req.path, "keep_original": req.keep_original,
-         # the account key only ever travels to the owner's own agents
-         "api_key": settings.tinify_api_key if owned else ""},
+        _owner_args(
+            {"path": req.path, "keep_original": req.keep_original,
+             # the account key only ever travels to the owner's own agents
+             "api_key": settings.tinify_api_key if owned else ""},
+            owned),
     )
     await log_activity(store, auth.user_id, "file.compressed",
                        device_id=device_id, target=req.path)
@@ -363,10 +373,11 @@ async def move(
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
-    await _authorize(device_id, auth, store, req.src, PERM_MOVE)
+    _, owned = await _authorize(device_id, auth, store, req.src, PERM_MOVE)
     await _authorize(device_id, auth, store, req.dst, PERM_MOVE)
     result = await dispatch(
-        device_id, "move_file", {"src": req.src, "dst": req.dst}
+        device_id, "move_file",
+        _owner_args({"src": req.src, "dst": req.dst}, owned)
     )
     await log_activity(store, auth.user_id, "file.moved", device_id=device_id,
                        target=req.src, metadata={"to": req.dst})
@@ -381,10 +392,11 @@ async def copy(
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
-    await _authorize(device_id, auth, store, req.src, PERM_DOWNLOAD)
+    _, owned = await _authorize(device_id, auth, store, req.src, PERM_DOWNLOAD)
     await _authorize(device_id, auth, store, req.dst, PERM_UPLOAD)
     result = await dispatch(
-        device_id, "copy_file", {"src": req.src, "dst": req.dst}
+        device_id, "copy_file",
+        _owner_args({"src": req.src, "dst": req.dst}, owned)
     )
     await log_activity(store, auth.user_id, "file.copied", device_id=device_id,
                        target=req.src, metadata={"to": req.dst})
@@ -399,8 +411,10 @@ async def mkdir(
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
-    await _authorize(device_id, auth, store, req.path, PERM_CREATE_FOLDER)
-    result = await dispatch(device_id, "create_folder", {"path": req.path})
+    _, owned = await _authorize(
+        device_id, auth, store, req.path, PERM_CREATE_FOLDER)
+    result = await dispatch(device_id, "create_folder",
+                            _owner_args({"path": req.path}, owned))
     await log_activity(store, auth.user_id, "file.folder_created",
                        device_id=device_id, target=req.path)
     return result
@@ -414,8 +428,9 @@ async def delete(
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
-    await _authorize(device_id, auth, store, path, PERM_DELETE)
-    result = await dispatch(device_id, "delete_file", {"path": path})
+    _, owned = await _authorize(device_id, auth, store, path, PERM_DELETE)
+    result = await dispatch(device_id, "delete_file",
+                            _owner_args({"path": path}, owned))
     await log_activity(store, auth.user_id, "file.deleted",
                        device_id=device_id, target=path)
     return result
@@ -528,7 +543,7 @@ async def upload(
 ):
     """Browser → relay → agent. Chunks the upload body over the WSS; the
     agent writes to a partial file, verifies, and atomically renames."""
-    await _authorize(device_id, auth, store, path, PERM_UPLOAD)
+    _, owned = await _authorize(device_id, auth, store, path, PERM_UPLOAD)
     transfer_id = str(uuid.uuid4())
     hasher = hashlib.sha256()
     # multipart filename is attacker-controlled input — keep the basename
@@ -538,8 +553,8 @@ async def upload(
     # 1. command first — the agent registers the pending write + dest path
     step_id = await dispatcher.send_command(
         device_id, "send_file",
-        {"path": path, "transfer_id": transfer_id, "name": filename,
-         "overwrite": overwrite},
+        _owner_args({"path": path, "transfer_id": transfer_id,
+                     "name": filename, "overwrite": overwrite}, owned),
     )
 
     # 2. then stream the payload

@@ -121,8 +121,12 @@ class AgentContext:
         self.data_dir = Path(db_file).parent if db_file else None
 
     def roots_for(self, write: bool) -> AllowedRoots:
-        """Allowed roots = registered folders with sufficient access."""
-        level = ("read", "readwrite") if not write else ("readwrite",)
+        """Allowed roots = registered folders with sufficient access.
+        The _owner_op flag (set by the coordinator per command) bypasses
+        write gating — access levels are for colleagues, not the owner."""
+        level = (("read", "readwrite")
+                 if not write or getattr(self, "owner_op", False)
+                 else ("readwrite",))
         rows = self.conn.execute(
             f"SELECT path FROM indexed_folders WHERE access IN ({','.join('?'*len(level))})",
             level,

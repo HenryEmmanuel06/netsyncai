@@ -841,8 +841,12 @@ function FilesInner() {
 
   const currentRoot = roots.find((r) => path.toLowerCase().startsWith(r.path.toLowerCase()));
   // must be a real boolean — a bare `perms & 4` of 0 renders a literal "0" in JSX
+  // the owner always has write rights on their own device — the
+  // "access" level on a root gates COLLEAGUES, not the owner (gating
+  // it here hid Rename/Replace/Delete/Compress whenever a folder was
+  // shared "View only" or never shared at all)
   const canWrite = !picker?.shared
-    ? currentRoot?.access === "readwrite"
+    ? !!picker
     : ((picker.shared.permissions ?? 0) & 4) !== 0;
   // nothing can reach an offline computer — keep edit controls visible
   // (so editors know they have the right) but disabled
