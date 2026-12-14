@@ -131,14 +131,28 @@ async def list_shares(
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
-    def live(rows: list[dict]) -> list[dict]:
-        return [{**s, "device_online": manager.is_connected(s["device_id"])}
-                for s in dedupe_shares(rows)]
+    async def live(rows: list[dict]) -> list[dict]:
+        out = []
+        for s in dedupe_shares(rows):
+            online = manager.is_connected(s["device_id"])
+            last_seen = None
+            try:
+                dev = await store.get_device_by_id(s["device_id"])
+                last_seen = getattr(dev, "last_seen_at", None)
+                # invisible mode — the owner hid their presence: the
+                # colleague sees offline with no last-seen timestamp
+                if (await store.get_preferences(dev.owner_id)).get("hide_presence"):
+                    online, last_seen = False, None
+            except Exception:
+                pass
+            out.append({**s, "device_online": online,
+                        "device_last_seen": last_seen})
+        return out
 
     return SharesResponse(
-        owned=live(await prune_ghost_shares(
+        owned=await live(await prune_ghost_shares(
             store, await store.list_shares_owned(auth.user_id))),
-        granted=live(await prune_ghost_shares(
+        granted=await live(await prune_ghost_shares(
             store, await store.list_shares_granted(auth.user_id))),
     )
 

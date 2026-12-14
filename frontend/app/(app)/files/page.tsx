@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft, Check, ChevronDown, ChevronRight, CloudOff, Download, ExternalLink, Eye, FileText, Folder,
-  FolderPlus, FolderX, HardDrive, LayoutGrid, List, Monitor, MonitorSmartphone, MoreHorizontal, Pencil, Plus,
+  FolderPlus, FolderX, HardDrive, LayoutGrid, List, ListChecks, Monitor, MonitorSmartphone, MoreHorizontal, Pencil, Plus,
   Link2, Minimize2, Replace, Search, Share2, Tag, Trash2, Upload, X,
 } from "lucide-react";
 import { API_URL_BACKUP, activeUrl, apiFetch } from "@/lib/api";
@@ -15,7 +15,7 @@ import { useTransfers } from "@/components/TransferCenter";
 import {
   ConfirmDialog, Dropdown, EmptyState, FileIcon, FolderArt, Modal, PageHeader, Spinner, StatusDot,
 } from "@/components/ui";
-import { basename, formatBytes, formatDate, parentPath } from "@/lib/format";
+import { basename, formatBytes, formatDate, parentPath, timeAgo } from "@/lib/format";
 import type { Device, RemoteFileEntry, SharedFolder } from "@/types";
 
 interface Root { path: string; label: string; access: string }
@@ -32,6 +32,15 @@ interface Picker {
 function filesFetch<T>(path: string, token: string, init?: RequestInit) {
   return apiFetch<T>(path, token, init);
 }
+
+const SORT_OPTIONS = [
+  { value: "name-asc", label: "Name A → Z" },
+  { value: "name-desc", label: "Name Z → A" },
+  { value: "date-new", label: "Newest first" },
+  { value: "date-old", label: "Oldest first" },
+  { value: "size-big", label: "Largest first" },
+  { value: "size-small", label: "Smallest first" },
+];
 
 const ACCESS_META: Record<string, { label: string; desc: string }> = {
   read: { label: "View only", desc: "Colleagues can browse and download" },
@@ -197,7 +206,15 @@ function FilesInner() {
   const uploadRef = useState<HTMLInputElement | null>(null);
   const replaceRef = useState<HTMLInputElement | null>(null);
   const [replacing, setReplacing] = useState<RemoteFileEntry | null>(null);
-  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [viewMode, setViewMode] = useState<"list" | "grid">(() =>
+    typeof window !== "undefined" &&
+    (localStorage.getItem("netsync:view") as "list" | "grid") || "list");
+  const [sortBy, setSortBy] = useState<string>(() =>
+    typeof window !== "undefined" &&
+    (localStorage.getItem("netsync:sort") as string) || "name-asc");
+  const [selecting, setSelecting] = useState(false);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [batchDelete, setBatchDelete] = useState(false);
   const [treeRoots, setTreeRoots] = useState<Record<string, Root[]>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [accessMenu, setAccessMenu] = useState<string | null>(null);
@@ -296,6 +313,9 @@ function FilesInner() {
     setError(null);
     setNotice("That folder is no longer shared with you.");
   }, [pickers, selected]);
+
+  // selection is per-folder — switching folders or devices clears it
+  useEffect(() => { setSel(new Set()); setSelecting(false); }, [selected, path]);
 
   // a colleague's computer came back online → reload what we were looking at
   const prevStatus = useRef<string>("");
@@ -1036,6 +1056,57 @@ function FilesInner() {
   const canEdit = canWrite && !offline;
   const offlineTip = `${picker?.shared?.device_name ?? picker?.label ?? "This computer"} is offline`;
 
+  // explorer-style sort — folders always sit above files first
+  const shown = useMemo(() => {
+    const list = [...entries];
+    const dirFirst = (a: RemoteFileEntry, b: RemoteFileEntry) =>
+      (!!a.is_dir === !!b.is_dir) ? 0 : a.is_dir ? -1 : 1;
+    list.sort((a, b) => {
+      const d = dirFirst(a, b);
+      if (d) return d;
+      switch (sortBy) {
+        case "name-desc": return b.name.localeCompare(a.name);
+        case "date-new": return (b.mtime ?? 0) - (a.mtime ?? 0);
+        case "date-old": return (a.mtime ?? 0) - (b.mtime ?? 0);
+        case "size-big": return (b.size ?? 0) - (a.size ?? 0);
+        case "size-small": return (a.size ?? 0) - (b.size ?? 0);
+        default: return a.name.localeCompare(b.name);
+      }
+    });
+    return list;
+  }, [entries, sortBy]);
+
+  // check-select mode for batch actions
+  function toggleSel(p: string) {
+    setSel((s) => {
+      const n = new Set(s);
+      n.has(p) ? n.delete(p) : n.add(p);
+      return n;
+    });
+  }
+  const selFiles = shown.filter((e) => sel.has(e.path ?? e.rel_path));
+
+  async function downloadSelected() {
+    const picks = selFiles;
+    setSel(new Set()); setSelecting(false);
+    for (const e of picks) {
+      try { await relayDownload(e); }
+      catch (err) { setError(err instanceof Error ? err.message : "download failed"); }
+    }
+  }
+
+  async function deleteSelected() {
+    const picks = selFiles;
+    setSel(new Set()); setSelecting(false); setBatchDelete(false);
+    for (const e of picks) {
+      try {
+        await filesFetch(`/api/v1/devices/${picker!.deviceId}/file?path=${encodeURIComponent(e.path ?? e.rel_path)}`,
+          token!, { method: "DELETE" });
+      } catch (err) { setError(err instanceof Error ? err.message : "delete failed"); }
+    }
+    picker && (searchMode ? search(picker.deviceId, searchQ) : browse(picker.deviceId, path));
+  }
+
   // ── device tree (left pane) ──
 
   async function toggleDevice(p: Picker) {
@@ -1214,15 +1285,26 @@ function FilesInner() {
           )}
         </div>
 
-        <div className="segmented order-2 !p-0.5 sm:order-3">
-          <button className={`tab !px-2 !py-1.5 ${viewMode === "grid" ? "tab-active" : ""}`}
-            title="Grid view" onClick={() => setViewMode("grid")}>
-            <LayoutGrid size={14} />
+        <div className="order-2 flex items-center gap-2 sm:order-3">
+          <button
+            className={`icon-btn !h-8 !w-8 ${selecting ? "!text-[var(--color-accent)] bg-[rgba(139,92,246,0.12)]" : ""}`}
+            title={selecting ? "Done selecting" : "Select files"}
+            onClick={() => { setSelecting((v) => !v); setSel(new Set()); }}>
+            <ListChecks size={16} />
           </button>
-          <button className={`tab !px-2 !py-1.5 ${viewMode === "list" ? "tab-active" : ""}`}
-            title="List view" onClick={() => setViewMode("list")}>
-            <List size={14} />
-          </button>
+          <Dropdown className="w-36" value={sortBy}
+            options={SORT_OPTIONS}
+            onChange={(v) => { setSortBy(v); localStorage.setItem("netsync:sort", v); }} />
+          <div className="segmented !p-0.5">
+            <button className={`tab !px-2 !py-1.5 ${viewMode === "grid" ? "tab-active" : ""}`}
+              title="Grid view" onClick={() => { setViewMode("grid"); localStorage.setItem("netsync:view", "grid"); }}>
+              <LayoutGrid size={14} />
+            </button>
+            <button className={`tab !px-2 !py-1.5 ${viewMode === "list" ? "tab-active" : ""}`}
+              title="List view" onClick={() => { setViewMode("list"); localStorage.setItem("netsync:view", "list"); }}>
+              <List size={14} />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1304,7 +1386,10 @@ function FilesInner() {
                     <span className={`flex shrink-0 items-center gap-1 text-[9px] font-semibold uppercase tracking-wide ${
                       online ? "text-[var(--color-online)]" : "text-[var(--color-text-faint)]"}`}>
                       <StatusDot status={online ? "online" : "offline"} />
-                      {online ? "Online" : "Offline"}
+                      {online ? "Online"
+                        : g.items[0]?.shared?.device_last_seen
+                          ? `seen ${timeAgo(g.items[0].shared.device_last_seen)}`
+                          : "Offline"}
                     </span>
                   </button>
                   {open && (
@@ -1363,12 +1448,23 @@ function FilesInner() {
           )
         ) : viewMode === "grid" ? (
           <div className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-3 xl:grid-cols-4">
-            {entries.map((e) => {
+            {shown.map((e) => {
               const p = e.path ?? e.rel_path;
               const dir = !!e.is_dir;
+              const checked = sel.has(p);
               return (
                 <div key={p}
-                  className="group relative overflow-visible rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-all hover:border-[var(--color-border-strong)] hover:shadow-[0_8px_24px_-12px_rgba(0,0,0,0.7)]">
+                  className={`group relative overflow-visible rounded-xl border bg-[var(--color-surface-2)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-all hover:border-[var(--color-border-strong)] hover:shadow-[0_8px_24px_-12px_rgba(0,0,0,0.7)] ${
+                    checked ? "border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]" : "border-[var(--color-border)]"}`}>
+                  {selecting ? (
+                    <div className="absolute left-2 top-2 z-10">
+                      <span className={`flex h-5 w-5 items-center justify-center rounded-md border text-[10px] ${
+                        checked ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+                                : "border-[var(--color-border-strong)] bg-[var(--color-surface)]"}`}>
+                        {checked ? <Check size={12} /> : null}
+                      </span>
+                    </div>
+                  ) : null}
                   <div className={`absolute right-1.5 top-1.5 ${menu === p ? "z-30" : "z-10"}`}>
                     <button aria-label="More actions"
                       className={`icon-btn !h-7 !w-7 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 ${menu === p ? "lg:!opacity-100" : ""}`}
@@ -1377,7 +1473,7 @@ function FilesInner() {
                     </button>
                   </div>
                   <button className="flex w-full flex-col items-center px-3 pb-3.5 pt-5"
-                    onClick={() => dir ? open(e) : openEntry(e)}>
+                    onClick={() => selecting ? toggleSel(p) : dir ? open(e) : openEntry(e)}>
                     <div className="flex h-[60px] items-center transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:scale-[1.04]">
                       {dir ? <FolderArt size={64} /> : <FileIcon name={e.name} size={48} />}
                     </div>
@@ -1407,17 +1503,25 @@ function FilesInner() {
               </tr>
             </thead>
             <tbody>
-              {entries.map((e) => {
+              {shown.map((e) => {
                 const p = e.path ?? e.rel_path;
                 const t = tags[p] ?? [];
                 const dir = !!e.is_dir;
                 const active = menu === p;
+                const checked = sel.has(p);
                 return (
                   <tr key={p} className={`group border-t border-[var(--color-border)] transition-colors hover:bg-[var(--color-surface-2)] ${
-                    active ? "bg-[var(--color-surface-2)]" : ""}`}>
+                    checked ? "bg-[rgba(139,92,246,0.08)]" : active ? "bg-[var(--color-surface-2)]" : ""}`}>
                     <td className="px-3 py-2.5 sm:px-4">
                       <button className="flex w-full min-w-0 items-center gap-3 text-left"
-                        onClick={() => dir ? open(e) : openEntry(e)} title={e.name}>
+                        onClick={() => selecting ? toggleSel(p) : dir ? open(e) : openEntry(e)} title={e.name}>
+                        {selecting && (
+                          <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                            checked ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+                                    : "border-[var(--color-border-strong)]"}`}>
+                            {checked ? <Check size={12} /> : null}
+                          </span>
+                        )}
                         <span className="shrink-0"><FileIcon name={e.name} isDir={dir} /></span>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-medium text-[var(--color-text)]">{e.name}</span>
@@ -1581,7 +1685,7 @@ function FilesInner() {
 
       {/* dialogs */}
       {savePicker && (
-        <Modal title="Where should this file go?" onClose={() => setSavePicker(null)}>
+        <Modal sheet title="Where should this file go?" onClose={() => setSavePicker(null)}>
           <p className="mb-3 truncate text-xs text-[var(--color-text-dim)]">{savePicker.entry.name}</p>
           <div className="space-y-2">
             <button
@@ -1841,6 +1945,34 @@ function FilesInner() {
             <button className="btn btn-primary" onClick={doMkdir} disabled={!mkdirName.trim()}>Create</button>
           </div>
         </Modal>
+      )}
+      {/* batch selection bar */}
+      {selecting && sel.size > 0 && (
+        <div className="card pop-in fixed inset-x-3 bottom-3 z-40 mx-auto flex max-w-lg items-center gap-3 px-4 py-3 !shadow-[0_18px_48px_-10px_rgba(0,0,0,0.8)]">
+          <span className="text-[13px] font-medium">{sel.size} selected</span>
+          <div className="flex-1" />
+          <button className="btn btn-ghost !py-1.5" onClick={downloadSelected}>
+            <Download size={14} /> Download
+          </button>
+          {canEdit && (
+            <button className="btn btn-ghost !py-1.5 !text-[var(--color-danger)]"
+              onClick={() => setBatchDelete(true)}>
+              <Trash2 size={14} /> Delete
+            </button>
+          )}
+          <button className="icon-btn !h-8 !w-8"
+            onClick={() => { setSel(new Set()); setSelecting(false); }}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
+      {batchDelete && (
+        <ConfirmDialog
+          title={`Delete ${sel.size} item${sel.size === 1 ? "" : "s"}?`}
+          body="This permanently deletes the selected files on that computer — they are not moved to the recycle bin."
+          confirmLabel="Delete all" danger
+          onConfirm={deleteSelected} onCancel={() => setBatchDelete(false)}
+        />
       )}
       {deleting && (
         <ConfirmDialog

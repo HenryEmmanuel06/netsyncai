@@ -2,17 +2,19 @@
 
 import { useEffect, useState } from "react";
 import {
-  Check, Download, Globe2, Info, LogOut, MonitorCog, ShieldCheck, User,
+  Check, Download, EyeOff, Globe2, Info, LayoutGrid, List, LogOut,
+  MonitorCog, Moon, Palette, ShieldCheck, Sun, User,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
 import { PageHeader, Spinner } from "@/components/ui";
 import { initials } from "@/lib/format";
 
-interface Prefs { display_name: string; discoverable: boolean; email?: string; user_id?: string }
+interface Prefs { display_name: string; discoverable: boolean; hide_presence?: boolean; email?: string; user_id?: string }
 
 const SECTIONS = [
   { key: "general", label: "General", icon: User },
+  { key: "appearance", label: "Appearance", icon: Palette },
   { key: "agent", label: "Desktop App", icon: MonitorCog },
   { key: "security", label: "Security", icon: ShieldCheck },
   { key: "about", label: "About", icon: Info },
@@ -32,6 +34,23 @@ export default function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dl = useAgentDownload();
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [viewPref, setViewPref] = useState<"list" | "grid">("list");
+
+  useEffect(() => {
+    setTheme((localStorage.getItem("netsync:theme") as "dark" | "light") || "dark");
+    setViewPref((localStorage.getItem("netsync:view") as "list" | "grid") || "list");
+  }, []);
+
+  function applyTheme(t: "dark" | "light") {
+    setTheme(t);
+    localStorage.setItem("netsync:theme", t);
+    document.documentElement.dataset.theme = t;
+  }
+  function applyView(v: "list" | "grid") {
+    setViewPref(v);
+    localStorage.setItem("netsync:view", v);
+  }
 
   useEffect(() => {
     if (!token) return;
@@ -130,6 +149,68 @@ export default function SettingsPage() {
                   <button className="btn btn-primary" disabled={busy}
                     onClick={() => save({ display_name: name })}>
                     {busy ? <Spinner size={14} /> : saved ? <Check size={14} /> : null} Save changes
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {section === "appearance" && (
+            <>
+              <div className="card p-5">
+                <h2 className="flex items-center gap-2 text-sm font-semibold">
+                  <Palette size={15} className="text-[var(--color-accent)]" /> Appearance
+                </h2>
+                <div className="mt-4">
+                  <label className="mb-1 block text-xs text-[var(--color-text-dim)]">Theme</label>
+                  <div className="segmented w-fit">
+                    <button className={`tab ${theme === "dark" ? "tab-active" : ""}`}
+                      onClick={() => applyTheme("dark")}>
+                      <Moon size={13} className="mr-1 inline -mt-0.5" /> Dark
+                    </button>
+                    <button className={`tab ${theme === "light" ? "tab-active" : ""}`}
+                      onClick={() => applyTheme("light")}>
+                      <Sun size={13} className="mr-1 inline -mt-0.5" /> Light
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-4">
+                  <label className="mb-1 block text-xs text-[var(--color-text-dim)]">Default files view</label>
+                  <div className="segmented w-fit">
+                    <button className={`tab ${viewPref === "list" ? "tab-active" : ""}`}
+                      onClick={() => applyView("list")}>
+                      <List size={13} className="mr-1 inline -mt-0.5" /> Rows
+                    </button>
+                    <button className={`tab ${viewPref === "grid" ? "tab-active" : ""}`}
+                      onClick={() => applyView("grid")}>
+                      <LayoutGrid size={13} className="mr-1 inline -mt-0.5" /> Grid
+                    </button>
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-[var(--color-text-faint)]">
+                    The Files page opens in this layout — you can still switch it per folder.
+                  </p>
+                </div>
+              </div>
+              <div className="card mt-4 p-5">
+                <h2 className="flex items-center gap-2 text-sm font-semibold">
+                  <EyeOff size={15} className="text-[var(--color-accent)]" /> Presence
+                </h2>
+                <div className="mt-3 flex items-start justify-between gap-4">
+                  <div className="text-sm">
+                    <div className="font-medium">Hide my online status</div>
+                    <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-text-dim)]">
+                      Colleagues see your computers as offline — sends to
+                      your machines just queue and deliver silently.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => save({ hide_presence: !(prefs?.hide_presence ?? false) })}
+                    className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                      prefs?.hide_presence ? "bg-[var(--color-primary)]" : "bg-[var(--color-surface-3)]"
+                    }`}>
+                    <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${
+                      prefs?.hide_presence ? "left-[22px]" : "left-0.5"
+                    }`} />
                   </button>
                 </div>
               </div>

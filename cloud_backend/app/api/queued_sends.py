@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 import uuid
 
 from fastapi import APIRouter, Depends
@@ -18,10 +19,14 @@ from pydantic import BaseModel
 
 from app.api.deps import current_auth, get_device_store
 from app.api.files import _authorize, _map_errors, _owner_args
-from app.api.lan import _relay_transfer
+from app.api.lan import _push_then_finish, _relay_transfer
 from app.errors import http_403, http_404
 from app.networking import transfers
 from app.networking.connections import manager
+from app.orchestration import dispatcher
+from app.orchestration.dispatcher import (
+    CommandFailed, CommandTimeout, DeviceOffline,
+)
 from app.protocol import PERM_DOWNLOAD, PERM_UPLOAD
 from app.security.jwt import AuthContext
 from app.services import lan_transfers
@@ -206,24 +211,49 @@ async def _deliver(store: DeviceStore, row: dict) -> None:
         dst_name = dst.name
     except Exception:
         dst_name = row["dst_device_id"]
+    # same-office endpoints — upgrade the parked send to a direct LAN
+    # transfer instead of hairpinning the bytes through the cloud
+    smeta = manager.meta(row["src_device_id"])
+    dmeta = manager.meta(row["dst_device_id"])
+    use_lan = (
+        dst_owned and not row.get("dst_path")
+        and dmeta.get("lan_address") and dmeta.get("lan_port")
+        and smeta.get("public_ip")
+        and smeta["public_ip"] == dmeta.get("public_ip"))
+    token = None
+    if use_lan:
+        token = secrets.token_hex(32)
+        try:
+            await dispatcher.dispatch(
+                row["dst_device_id"], "lan_receive",
+                {"transfer_id": tid, "token": token}, timeout=10)
+        except (DeviceOffline, CommandTimeout, CommandFailed):
+            use_lan = False
     lan_transfers.create(
         tid, row["owner_id"], row["src_device_id"], row["dst_device_id"],
-        dst_name, row["src_path"], row["name"], mode="relay")
+        dst_name, row["src_path"], row["name"],
+        mode="lan" if use_lan else "relay")
     try:
         await store.record_transfer(
             tid, row["owner_id"], row["name"],
             src_device_id=row["src_device_id"],
             dst_device_id=row["dst_device_id"], dst_name=dst_name,
-            mode="relay", status="starting")
+            mode="lan" if use_lan else "relay", status="starting")
         asyncio.create_task(transfer_log.watch_and_record(store, tid))
     except Exception:
         log.exception("record_transfer failed")
-    transfers.listen(
-        tid, lambda env: lan_transfers.observe(
-            tid, env.type.value, env.payload))
-    await _relay_transfer(row["src_device_id"], row["dst_device_id"], tid,
-                          row["src_path"], row["name"], owner_dst=dst_owned,
-                          dst_path=row.get("dst_path"))
+    if use_lan:
+        await _push_then_finish(row["src_device_id"], {
+            "transfer_id": tid, "token": token,
+            "hosts": [dmeta["lan_address"]], "port": dmeta["lan_port"],
+            "path": row["src_path"]}, tid)
+    else:
+        transfers.listen(
+            tid, lambda env: lan_transfers.observe(
+                tid, env.type.value, env.payload))
+        await _relay_transfer(row["src_device_id"], row["dst_device_id"], tid,
+                              row["src_path"], row["name"], owner_dst=dst_owned,
+                              dst_path=row.get("dst_path"))
     s = lan_transfers.get(tid)
     ok = s is not None and s["status"] == "done"
     try:

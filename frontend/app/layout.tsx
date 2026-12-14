@@ -31,7 +31,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en">
+      <head>
+        <link rel="manifest" href="/manifest.webmanifest" />
+        {/* restore the user's theme before paint so there is no flash */}
+        <script dangerouslySetInnerHTML={{ __html:
+          `try{document.documentElement.dataset.theme=` +
+          `localStorage.getItem("netsync:theme")||"dark"}catch(e){}` }} />
+      </head>
       <body className={`${jost.variable} min-h-screen antialiased`}>{children}</body>
     </html>
   );

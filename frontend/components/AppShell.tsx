@@ -42,6 +42,15 @@ const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
 const ALL_NAV = [...NAV_SECTIONS.flatMap((s) => s.items),
   { href: "/settings", label: "Settings", icon: Settings }];
 
+/** Install + offline-shell support — registers the service worker once. */
+function usePWA() {
+  useEffect(() => {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+  }, []);
+}
+
 function BackendBadge() {
   const [state, setState] = useState<"checking" | "online" | "down">("checking");
   useEffect(() => {
@@ -132,6 +141,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const auth = useAuth();
+  usePWA();
   const [devices, setDevices] = useState<Device[]>([]);
   const [shared, setShared] = useState<SharedFolder[]>([]);
   const [counts, setCounts] = useState<{ sync: number; access: number }>({ sync: 0, access: 0 });

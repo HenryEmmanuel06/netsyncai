@@ -209,6 +209,13 @@ async def _receivers_for(device_id: str, auth: AuthContext, store: DeviceStore):
     for s in await store.list_shares_granted(auth.user_id):
         if not (s["permissions"] & PERM_UPLOAD):
             continue
+        online = manager.is_connected(s["device_id"])
+        try:
+            dev = await store.get_device_by_id(s["device_id"])
+            if (await store.get_preferences(dev.owner_id)).get("hide_presence"):
+                online = False    # invisible mode — show offline to senders
+        except Exception:
+            pass
         out.append({
             "device_id": s["device_id"],
             "name": f"{s.get('device_name') or s['label']} → "
@@ -216,7 +223,7 @@ async def _receivers_for(device_id: str, auth: AuthContext, store: DeviceStore):
             "lan": False,
             "shared": True,
             "root_path": s["root_path"],
-            "offline": not manager.is_connected(s["device_id"]),
+            "offline": not online,
         })
     return out
 

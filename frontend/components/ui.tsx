@@ -301,12 +301,15 @@ export function EmptyState({ icon, title, hint, action, art }: {
   );
 }
 
-export function Modal({ title, subtitle, icon, onClose, children, footer, wide, size }: {
+export function Modal({ title, subtitle, icon, onClose, children, footer, wide, size, sheet }: {
   title: string; subtitle?: string; icon?: React.ReactNode;
   onClose: () => void; children: React.ReactNode;
   footer?: React.ReactNode; wide?: boolean;
   /** explicit width tier — beats `wide` */
   size?: "sm" | "md" | "xl" | "3xl";
+  /** bottom-sheet on phones (choice dialogs only — nothing to type into,
+   *  since the iOS keyboard covers a bottom-anchored panel) */
+  sheet?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -319,11 +322,11 @@ export function Modal({ title, subtitle, icon, onClose, children, footer, wide, 
     // keyboard for text-entry dialogs (rename, new folder). dvh keeps the
     // dialog inside the visible area when the iOS keyboard is up.
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
+      className={`fixed inset-0 z-50 flex justify-center bg-black/70 backdrop-blur-md ${sheet ? "items-end p-0 sm:items-center sm:p-4" : "items-center p-4"}`}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div ref={ref}
-        className={`card pop-in flex max-h-[85dvh] w-full flex-col overflow-hidden !rounded-2xl sm:max-h-[88vh] !shadow-[0_24px_60px_-12px_rgba(0,0,0,0.7)] ${
+        className={`card pop-in flex max-h-[85dvh] w-full flex-col overflow-hidden ${sheet ? "!rounded-b-none !rounded-t-2xl pb-[env(safe-area-inset-bottom)] sm:!rounded-b-2xl" : "!rounded-2xl"} sm:max-h-[88vh] !shadow-[0_24px_60px_-12px_rgba(0,0,0,0.7)] ${
           { sm: "max-w-sm", md: "max-w-md", xl: "max-w-xl", "3xl": "max-w-3xl" }[
             size ?? (wide ? "3xl" : "md")]
         }`}>

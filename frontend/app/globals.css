@@ -47,6 +47,25 @@
   --color-folder: #ff9a3d;
 }
 
+/* Light mode — same token names, flipped surface scale. */
+html[data-theme="light"] {
+  --color-bg: #f2f2f5;
+  --color-sidebar: #fafafa;
+  --color-surface: #ffffff;
+  --color-surface-2: #f4f4f7;
+  --color-surface-3: #e9e9ee;
+  --color-border: #e2e2e8;
+  --color-border-strong: #d0d0d8;
+  --color-primary: #7c4dff;
+  --color-primary-hover: #6c3ef0;
+  --color-accent: #7c4dff;
+  --color-text: #17171b;
+  --color-text-dim: #565661;
+  --color-text-faint: #8a8a96;
+  --color-offline: #9a9aa4;
+  --color-folder: #e07f00;
+}
+
 html, body {
   background: var(--color-bg);
   color: var(--color-text);

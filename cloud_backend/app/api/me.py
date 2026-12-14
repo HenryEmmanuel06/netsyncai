@@ -38,6 +38,8 @@ class TagRequest(BaseModel):
 class PreferencesRequest(BaseModel):
     display_name: str | None = Field(default=None, max_length=80)
     discoverable: bool | None = None
+    hide_presence: bool | None = None   # invisible mode — colleagues see
+                                       # your machines as offline + unseen
 
 
 # ── tags ─────────────────────────────────────────────────────────────────────
@@ -134,8 +136,12 @@ async def _visible_devices(auth: AuthContext, store: DeviceStore) -> dict[str, d
         if v is None:
             try:
                 dev = await store.get_device_by_id(s["device_id"])
+                # invisible mode — the owner hid presence; report offline
+                hidden = (await store.get_preferences(dev.owner_id)
+                          ).get("hide_presence")
                 visible[s["device_id"]] = {
-                    "name": s["device_name"], "status": dev.status, "roots": []}
+                    "name": s["device_name"], "roots": [],
+                    "status": "offline" if hidden else dev.status}
             except DeviceNotFound:
                 continue
             v = visible[s["device_id"]]
