@@ -884,7 +884,7 @@ function FilesInner() {
     if (menu === p) { setMenu(null); return; }
     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
     const W = 208;           // w-52
-    const H = 290;           // tallest the menu can get (offline banner + all actions)
+    const H = 480;           // ~12 actions + header + offline banner
     const x = Math.max(8, Math.min(r.right - W, window.innerWidth - W - 8));
     const roomBelow = window.innerHeight - r.bottom - 14;
     const flip = roomBelow < H && r.top > window.innerHeight / 2;
@@ -912,9 +912,13 @@ function FilesInner() {
   function entryMenu(e: RemoteFileEntry, p: string, dir: boolean) {
     if (!menuPos) return null;
     const item = "menu-item !gap-2.5 !py-2 [&>svg]:shrink-0 [&>svg]:text-[var(--color-text-dim)] hover:[&>svg]:text-[var(--color-text)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:!bg-transparent";
+    // cap height at the space actually available on the open side —
+    // the menu scrolls instead of clipping past the viewport edge
     const pos: CSSProperties = menuPos.flip
-      ? { left: menuPos.x, bottom: menuPos.y }
-      : { left: menuPos.x, top: menuPos.y };
+      ? { left: menuPos.x, bottom: menuPos.y,
+          maxHeight: window.innerHeight - menuPos.y - 8 }
+      : { left: menuPos.x, top: menuPos.y,
+          maxHeight: window.innerHeight - menuPos.y - 8 };
     return (
       <>
         <div className="fixed inset-0 z-20" onClick={() => setMenu(null)} />
