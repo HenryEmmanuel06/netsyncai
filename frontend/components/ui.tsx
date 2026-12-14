@@ -207,7 +207,7 @@ export function IconTile({ children, tone = "purple", size = 40 }: {
     <span className="flex shrink-0 items-center justify-center rounded-xl"
       style={{
         width: size, height: size, color: t.fg, background: t.bg,
-        boxShadow: `inset 0 0 0 1px ${t.ring}, inset 0 1px 0 rgba(255,255,255,0.08)`,
+        boxShadow: `inset 0 0 0 1px ${t.ring}, inset 0 1px 0 var(--sheen-4)`,
       }}>
       {children}
     </span>

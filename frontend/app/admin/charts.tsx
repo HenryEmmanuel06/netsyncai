@@ -88,7 +88,7 @@ export function FeatureUsageChart({ rows }: {
             <YAxis type="category" dataKey="name" width={104}
               tick={{ fill: "var(--color-text-dim)", fontSize: 11 }}
               axisLine={false} tickLine={false} />
-            <Tooltip {...TOOLTIP} cursor={{ fill: "rgba(255,255,255,0.03)" }} />
+            <Tooltip {...TOOLTIP} cursor={{ fill: "var(--sheen-1)" }} />
             <Bar dataKey="count" radius={[0, 6, 6, 0]} barSize={14}>
               {rows.map((_, i) => (
                 <Cell key={i} fill={BARS[i % BARS.length]} />
@@ -117,7 +117,7 @@ export function ActivityChart({ rows }: {
             <YAxis allowDecimals={false}
               tick={{ fill: "var(--color-text-faint)", fontSize: 10 }}
               axisLine={false} tickLine={false} />
-            <Tooltip {...TOOLTIP} cursor={{ fill: "rgba(255,255,255,0.03)" }} />
+            <Tooltip {...TOOLTIP} cursor={{ fill: "var(--sheen-1)" }} />
             <Bar dataKey="count" radius={[6, 6, 0, 0]} barSize={26}
               fill="#8b5cf6" />
           </BarChart>

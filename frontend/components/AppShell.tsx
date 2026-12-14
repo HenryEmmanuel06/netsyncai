@@ -134,7 +134,7 @@ function NavLink({ item, active, count, collapsed }: { item: NavItem; active: bo
         collapsed ? "lg:justify-center lg:px-0 lg:py-2" : ""} ${
         active
           ? "bg-gradient-to-br from-[#a07bff] via-[#8b5cf6] to-[#7c4dff] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]"
-          : "text-[var(--color-text-dim)] hover:bg-[rgba(255,255,255,0.04)] hover:text-[var(--color-text)]"
+          : "text-[var(--color-text-dim)] hover:bg-[var(--sheen-2)] hover:text-[var(--color-text)]"
       }`}>
       <Icon size={16} className={`shrink-0 transition-colors ${
         active ? "text-white" : "text-[var(--color-text-faint)] group-hover:text-[var(--color-text)]"}`} />
@@ -356,7 +356,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border)] bg-[rgba(17,17,19,0.8)] px-3 backdrop-blur-xl sm:px-6">
+        <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-bg)_82%,transparent)] px-3 backdrop-blur-xl sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5 text-sm">
             <button className="icon-btn !h-9 !w-9 shrink-0 lg:!hidden" aria-label="Open menu"
               onClick={() => setNavOpen(true)}>

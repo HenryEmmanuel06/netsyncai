@@ -53,7 +53,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-[12.5px] font-medium transition ${
           active
             ? "bg-[rgba(139,92,246,0.14)] text-[var(--color-accent)]"
-            : "text-[var(--color-text-dim)] hover:bg-[rgba(255,255,255,0.04)] hover:text-[var(--color-text)]"
+            : "text-[var(--color-text-dim)] hover:bg-[var(--sheen-2)] hover:text-[var(--color-text)]"
         }`}
       >
         <item.icon size={15} />

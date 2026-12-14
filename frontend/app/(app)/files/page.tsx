@@ -1477,7 +1477,7 @@ function FilesInner() {
               const checked = sel.has(p);
               return (
                 <div key={p}
-                  className={`group relative overflow-visible rounded-xl border bg-[var(--color-surface-2)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-all hover:border-[var(--color-border-strong)] hover:shadow-[0_8px_24px_-12px_rgba(0,0,0,0.7)] ${
+                  className={`group relative overflow-visible rounded-xl border bg-[var(--color-surface-2)] shadow-[inset_0_1px_0_var(--sheen-2)] transition-all hover:border-[var(--color-border-strong)] hover:shadow-[0_8px_24px_-12px_rgba(0,0,0,0.7)] ${
                     checked ? "border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]" : "border-[var(--color-border)]"}`}>
                   {selecting ? (
                     <div className="absolute left-2 top-2 z-10">

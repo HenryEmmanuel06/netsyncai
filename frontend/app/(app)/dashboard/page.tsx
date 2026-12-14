@@ -185,7 +185,7 @@ function DashboardInner() {
           )}
           {allResults.map((d) => (
             <div key={d.device_id}>
-              <div className="flex items-center gap-2 bg-[rgba(0,0,0,0.2)] px-4 py-2 text-xs font-semibold text-[var(--color-text-dim)]">
+              <div className="flex items-center gap-2 bg-[var(--tint)] px-4 py-2 text-xs font-semibold text-[var(--color-text-dim)]">
                 <StatusDot status={d.status} />
                 <span className="min-w-0 flex-1 truncate">{d.device_name}</span>
                 <span className="pill shrink-0">{d.results.length}</span>
@@ -224,7 +224,7 @@ function DashboardInner() {
                   </div>
                   <span className="pill mt-1.5 max-w-full truncate">{s.device_name || "your computer"}</span>
                 </div>
-                <div className="space-y-1.5 border-t border-[var(--color-border)] bg-[rgba(0,0,0,0.15)] px-4 py-3 text-[11px]">
+                <div className="space-y-1.5 border-t border-[var(--color-border)] bg-[var(--tint)] px-4 py-3 text-[11px]">
                   <div className="flex justify-between">
                     <span className="text-[var(--color-text-faint)]">Owner</span>
                     <span className="truncate pl-2 text-[var(--color-text-dim)]">{mine ? "You" : s.owner_email ?? "Colleague"}</span>
