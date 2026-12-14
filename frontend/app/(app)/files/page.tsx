@@ -711,21 +711,46 @@ function FilesInner() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  /** Receiver destinations for the send/save picker — the user's own
+   * PCs (online AND offline) plus every folder shared with editor
+   * access on a colleague's machine. */
+  async function fetchReceivers() {
+    const d = await apiFetch<{
+      receivers: { device_id: string; name: string; lan: boolean; offline?: boolean; agent_version?: string; shared?: boolean; root_path?: string }[];
+    }>(`/api/v1/devices/${picker!.deviceId}/download-destinations`, token!);
+    return d.receivers;
+  }
+
   async function download(e: RemoteFileEntry) {
     if (!picker || !token) return;
-    // offer a save destination whenever one of the user's own PCs is online:
-    // the phone/browser itself, or straight onto a computer's Downloads.
-    // With no receiver PCs there's nothing to choose — browser download.
+    // offer a save destination whenever one exists — with none there's
+    // nothing to choose: straight to browser download.
     try {
-      const d = await apiFetch<{
-        receivers: { device_id: string; name: string; lan: boolean; offline?: boolean; agent_version?: string; shared?: boolean; root_path?: string }[];
-      }>(`/api/v1/devices/${picker.deviceId}/download-destinations`, token);
-      if (d.receivers.length > 0) {
-        setSavePicker({ entry: e, receivers: d.receivers });
+      const receivers = await fetchReceivers();
+      if (receivers.length > 0) {
+        setSavePicker({ entry: e, receivers });
         return;
       }
     } catch { /* destination lookup failed — the browser path still works */ }
     await relayDownload(e);
+  }
+
+  /** Explicit "Send to…" — same picker as download's, but errors say so
+   * out loud instead of silently falling back to a browser download. */
+  async function sendTo(e: RemoteFileEntry) {
+    if (!picker || !token) return;
+    setError(null);
+    try {
+      const receivers = await fetchReceivers();
+      if (receivers.length > 0) {
+        setSavePicker({ entry: e, receivers });
+      } else {
+        setError("nothing to send to — your other PCs and any folders "
+          + "shared with you for editing will show here");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "couldn't check destinations");
+    }
   }
 
   /** Send the file straight to one of the user's PCs — direct LAN when the
@@ -943,6 +968,9 @@ function FilesInner() {
           )}
           <button className={item} disabled={offline} onClick={() => { download(e); setMenu(null); }}>
             <Download size={14} /> {dir ? "Download as ZIP" : "Download"}
+          </button>
+          <button className={item} disabled={offline} onClick={() => { sendTo(e); setMenu(null); }}>
+            <MonitorSmartphone size={14} /> Send to…
           </button>
           <button className={item} disabled={offline} onClick={() => { share(e); setMenu(null); }}>
             <Share2 size={14} /> Share…
