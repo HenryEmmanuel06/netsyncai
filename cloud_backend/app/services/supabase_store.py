@@ -338,21 +338,25 @@ class SupabaseDeviceStore:
             out.setdefault(row["path"], []).append(row["tag"])
         return {p: sorted(t) for p, t in out.items()}
 
+    _PREFS_COLS = ("display_name", "discoverable", "hide_presence",
+                   "theme", "files_view", "files_sort")
+
     async def get_preferences(self, user_id: str) -> dict:
         r = await self._client.get(
             "/profiles", params={"id": f"eq.{user_id}",
-                                 "select": "display_name,discoverable"},
+                                 "select": ",".join(self._PREFS_COLS)},
         )
         r.raise_for_status()
         rows = r.json()
         if not rows:
             return {"display_name": "", "discoverable": True}
-        return {"display_name": rows[0]["display_name"],
-                "discoverable": rows[0]["discoverable"]}
+        return {k: rows[0].get(k) for k in self._PREFS_COLS
+                if rows[0].get(k) is not None} | {
+            "display_name": rows[0]["display_name"],
+            "discoverable": rows[0]["discoverable"]}
 
     async def set_preferences(self, user_id: str, prefs: dict) -> dict:
-        allowed = {k: v for k, v in prefs.items()
-                   if k in ("display_name", "discoverable")}
+        allowed = {k: v for k, v in prefs.items() if k in self._PREFS_COLS}
         if allowed:
             r = await self._client.patch(
                 "/profiles", params={"id": f"eq.{user_id}"}, json=allowed,

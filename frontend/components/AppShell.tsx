@@ -51,6 +51,22 @@ function usePWA() {
   }, []);
 }
 
+/** The stored theme follows the account — apply it over the localStorage
+ *  paint-cache as soon as preferences arrive. */
+function useAccountTheme(token: string | null) {
+  useEffect(() => {
+    if (!token) return;
+    apiFetch<{ theme?: string }>("/api/v1/me/preferences", token)
+      .then((p) => {
+        if (p.theme === "dark" || p.theme === "light") {
+          document.documentElement.dataset.theme = p.theme;
+          localStorage.setItem("netsync:theme", p.theme);
+        }
+      })
+      .catch(() => {});
+  }, [token]);
+}
+
 function BackendBadge() {
   const [state, setState] = useState<"checking" | "online" | "down">("checking");
   useEffect(() => {
@@ -142,6 +158,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const auth = useAuth();
   usePWA();
+  useAccountTheme(auth.token);
   const [devices, setDevices] = useState<Device[]>([]);
   const [shared, setShared] = useState<SharedFolder[]>([]);
   const [counts, setCounts] = useState<{ sync: number; access: number }>({ sync: 0, access: 0 });

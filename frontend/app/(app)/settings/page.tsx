@@ -10,7 +10,9 @@ import { useAuth } from "@/lib/useAuth";
 import { PageHeader, Spinner } from "@/components/ui";
 import { initials } from "@/lib/format";
 
-interface Prefs { display_name: string; discoverable: boolean; hide_presence?: boolean; email?: string; user_id?: string }
+interface Prefs { display_name: string; discoverable: boolean; hide_presence?: boolean;
+  theme?: "dark" | "light"; files_view?: "list" | "grid"; files_sort?: string;
+  email?: string; user_id?: string }
 
 const SECTIONS = [
   { key: "general", label: "General", icon: User },
@@ -34,28 +36,33 @@ export default function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dl = useAgentDownload();
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
-  const [viewPref, setViewPref] = useState<"list" | "grid">("list");
-
-  useEffect(() => {
-    setTheme((localStorage.getItem("netsync:theme") as "dark" | "light") || "dark");
-    setViewPref((localStorage.getItem("netsync:view") as "list" | "grid") || "list");
-  }, []);
+  const [theme, setTheme] = useState<"dark" | "light">(() =>
+    (localStorage.getItem("netsync:theme") as "dark" | "light") || "dark");
+  const [viewPref, setViewPref] = useState<"list" | "grid">(() =>
+    (localStorage.getItem("netsync:view") as "list" | "grid") || "list");
 
   function applyTheme(t: "dark" | "light") {
     setTheme(t);
+    // localStorage stays as a pre-paint cache only — the DB wins on load
     localStorage.setItem("netsync:theme", t);
     document.documentElement.dataset.theme = t;
+    save({ theme: t });
   }
   function applyView(v: "list" | "grid") {
     setViewPref(v);
     localStorage.setItem("netsync:view", v);
+    save({ files_view: v });
   }
 
   useEffect(() => {
     if (!token) return;
     apiFetch<Prefs>("/api/v1/me/preferences", token)
-      .then((p) => { setPrefs(p); setName(p.display_name ?? ""); })
+      .then((p) => {
+        setPrefs(p); setName(p.display_name ?? "");
+        if (p.theme) { setTheme(p.theme); document.documentElement.dataset.theme = p.theme;
+          localStorage.setItem("netsync:theme", p.theme); }
+        if (p.files_view) { setViewPref(p.files_view); localStorage.setItem("netsync:view", p.files_view); }
+      })
       .catch(() => setPrefs({ display_name: "", discoverable: true }));
   }, [token]);
 

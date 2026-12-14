@@ -212,6 +212,26 @@ function FilesInner() {
   const [sortBy, setSortBy] = useState<string>(() =>
     typeof window !== "undefined" &&
     (localStorage.getItem("netsync:sort") as string) || "name-asc");
+
+  // view + sort follow the account — saved server-side; localStorage is
+  // only the pre-paint cache so a fresh tab doesn't flicker defaults
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  useEffect(() => {
+    if (!token || prefsLoaded) return;
+    apiFetch<{ files_view?: "list" | "grid"; files_sort?: string }>(
+      "/api/v1/me/preferences", token)
+      .then((p) => {
+        if (p.files_view) { setViewMode(p.files_view); localStorage.setItem("netsync:view", p.files_view); }
+        if (p.files_sort) { setSortBy(p.files_sort); localStorage.setItem("netsync:sort", p.files_sort); }
+        setPrefsLoaded(true);
+      }).catch(() => setPrefsLoaded(true));
+  }, [token, prefsLoaded]);
+
+  function saveUiPref(patch: { files_view?: string; files_sort?: string }) {
+    if (!token) return;
+    apiFetch("/api/v1/me/preferences", token,
+      { method: "PUT", body: JSON.stringify(patch) }).catch(() => {});
+  }
   const [selecting, setSelecting] = useState(false);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [batchDelete, setBatchDelete] = useState(false);
@@ -1294,14 +1314,17 @@ function FilesInner() {
           </button>
           <Dropdown className="w-36" value={sortBy}
             options={SORT_OPTIONS}
-            onChange={(v) => { setSortBy(v); localStorage.setItem("netsync:sort", v); }} />
+            onChange={(v) => { setSortBy(v); localStorage.setItem("netsync:sort", v);
+              saveUiPref({ files_sort: v }); }} />
           <div className="segmented !p-0.5">
             <button className={`tab !px-2 !py-1.5 ${viewMode === "grid" ? "tab-active" : ""}`}
-              title="Grid view" onClick={() => { setViewMode("grid"); localStorage.setItem("netsync:view", "grid"); }}>
+              title="Grid view" onClick={() => { setViewMode("grid"); localStorage.setItem("netsync:view", "grid");
+                saveUiPref({ files_view: "grid" }); }}>
               <LayoutGrid size={14} />
             </button>
             <button className={`tab !px-2 !py-1.5 ${viewMode === "list" ? "tab-active" : ""}`}
-              title="List view" onClick={() => { setViewMode("list"); localStorage.setItem("netsync:view", "list"); }}>
+              title="List view" onClick={() => { setViewMode("list"); localStorage.setItem("netsync:view", "list");
+                saveUiPref({ files_view: "list" }); }}>
               <List size={14} />
             </button>
           </div>

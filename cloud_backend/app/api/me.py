@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
@@ -40,6 +41,10 @@ class PreferencesRequest(BaseModel):
     discoverable: bool | None = None
     hide_presence: bool | None = None   # invisible mode — colleagues see
                                        # your machines as offline + unseen
+    theme: Literal["dark", "light"] | None = None
+    files_view: Literal["list", "grid"] | None = None
+    files_sort: Literal["name-asc", "name-desc", "date-new",
+                        "date-old", "size-big", "size-small"] | None = None
 
 
 # ── tags ─────────────────────────────────────────────────────────────────────

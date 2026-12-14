@@ -429,16 +429,20 @@ class InMemoryDeviceStore:
                 out[path] = sorted(tags)
         return out
 
+    _DEFAULT_PREFS = {"display_name": "", "discoverable": True,
+                      "hide_presence": False, "theme": "dark",
+                      "files_view": "list", "files_sort": "name-asc"}
+
     async def get_preferences(self, user_id: str) -> dict:
         if not hasattr(self, "_prefs"):
             self._prefs = {}
-        return self._prefs.get(user_id, {"display_name": "", "discoverable": True})
+        return self._prefs.get(user_id, self._DEFAULT_PREFS)
 
     async def set_preferences(self, user_id: str, prefs: dict) -> dict:
         if not hasattr(self, "_prefs"):
             self._prefs = {}
-        cur = self._prefs.get(user_id, {"display_name": "", "discoverable": True})
-        cur.update({k: v for k, v in prefs.items() if k in cur})
+        cur = self._prefs.get(user_id, dict(self._DEFAULT_PREFS))
+        cur.update({k: v for k, v in prefs.items() if k in self._DEFAULT_PREFS})
         self._prefs[user_id] = cur
         return cur
 
