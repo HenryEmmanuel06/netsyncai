@@ -597,6 +597,34 @@ class SupabaseDeviceStore:
                        ("online", "connected"))})
         return out
 
+    async def admin_devices(self) -> list[dict]:
+        devs_r, profs_r = await asyncio.gather(
+            self._client.get(
+                "/devices",
+                params={"select": "id,owner_id,name,platform,agent_version,"
+                                  "status,last_seen_at,created_at",
+                        "order": "last_seen_at.desc.nullslast"}),
+            self._client.get("/profiles", params={"select": "id,email"}))
+        devs_r.raise_for_status()
+        profs_r.raise_for_status()
+        emails = {p["id"]: p.get("email") for p in profs_r.json()}
+        return [{**d, "owner_email": emails.get(d.get("owner_id"))}
+                for d in devs_r.json()]
+
+    async def admin_activity(self, limit: int = 100) -> list[dict]:
+        logs_r, profs_r = await asyncio.gather(
+            self._client.get(
+                "/activity_logs",
+                params={"select": "id,actor_id,device_id,action,target,"
+                                  "metadata,created_at",
+                        "order": "created_at.desc", "limit": str(limit)}),
+            self._client.get("/profiles", params={"select": "id,email"}))
+        logs_r.raise_for_status()
+        profs_r.raise_for_status()
+        emails = {p["id"]: p.get("email") for p in profs_r.json()}
+        return [{**a, "actor_email": emails.get(a.get("actor_id"))}
+                for a in logs_r.json()]
+
     async def verify_device_credential(self, device_id: str, credential: str) -> bool:
         r = await self._client.get(
             "/devices",

@@ -25,3 +25,20 @@ async def admin_users(
     store: DeviceStore = Depends(get_device_store),
 ):
     return {"users": await store.admin_users()}
+
+
+@router.get("/admin/devices")
+async def admin_devices(
+    auth: AuthContext = Depends(admin_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    return {"devices": await store.admin_devices()}
+
+
+@router.get("/admin/activity")
+async def admin_activity(
+    limit: int = 100,
+    auth: AuthContext = Depends(admin_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    return {"activity": await store.admin_activity(min(limit, 300))}

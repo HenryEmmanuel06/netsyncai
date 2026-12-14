@@ -63,7 +63,7 @@ function BackendBadge() {
     down: { label: "Backend unreachable", cls: "badge-red", dot: "bg-[var(--color-danger)]" },
   }[state];
   return (
-    <span className={`badge ${cfg.cls}`} title={`${cfg.label}\n${API_URL}\n${state === "down" ? "The page will retry every 30s — the backend may be waking up." : ""}`}>
+    <span className={`badge ${cfg.cls}`} title={`${cfg.label}\n${API_URL}\n${state === "down" ? "The page will retry every 30s — the service may still be starting." : ""}`}>
       <span className={`inline-block h-1.5 w-1.5 rounded-full ${cfg.dot} pulse-dot`} />
       <span className="hidden sm:inline">{cfg.label}</span>
     </span>

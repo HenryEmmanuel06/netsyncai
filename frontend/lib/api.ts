@@ -43,18 +43,21 @@ export async function apiFetch<T>(
         failoverUntil = Date.now() + 60_000;
       } catch {
         throw new Error(
-          `Can't reach the NetSync backend. Both ${API_URL} and the backup are down — wait a minute and retry.`,
+          "NetSync is temporarily unavailable. All service endpoints are unreachable — please try again in a moment.",
         );
       }
     } else {
       throw new Error(
-        `Can't reach the NetSync backend (${base}). It may still be starting — wait a minute and retry.`,
+        "NetSync is temporarily unavailable. The service may still be starting — please try again in a moment.",
       );
     }
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body?.detail?.error ?? `request failed: ${res.status}`);
+    throw new Error(
+      body?.detail?.error
+        ?? `The request could not be completed (HTTP ${res.status}).`,
+    );
   }
   if (res.status === 204) return undefined as T;
   const text = await res.text();

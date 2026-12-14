@@ -56,3 +56,26 @@ async def test_admin_overview_and_users(client, auth_headers):
 async def test_normal_user_routes_unaffected(client, auth_headers):
     assert (await client.get("/api/v1/me/preferences",
                              headers=auth_headers)).status_code == 200
+
+
+async def test_admin_devices_and_activity(client, auth_headers):
+    _become_admin()
+    await client.post("/api/v1/devices", headers=auth_headers, json={
+        "name": "Office PC", "platform": "windows",
+        "agent_version": "0.4.21"})
+
+    devices = (await client.get("/api/v1/admin/devices",
+                                headers=auth_headers)).json()["devices"]
+    assert devices and devices[0]["owner_email"] == TEST_EMAIL
+
+    r = await client.get("/api/v1/admin/activity?limit=5",
+                         headers=auth_headers)
+    assert r.status_code == 200
+    assert isinstance(r.json()["activity"], list)
+
+
+async def test_admin_devices_reject_non_admins(client, auth_headers):
+    assert (await client.get("/api/v1/admin/devices",
+                             headers=auth_headers)).status_code == 403
+    assert (await client.get("/api/v1/admin/activity",
+                             headers=auth_headers)).status_code == 403

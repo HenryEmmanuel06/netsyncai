@@ -191,6 +191,12 @@ class DeviceStore(Protocol):
     async def admin_users(self) -> list[dict]:
         """Every profile with device counts."""
         ...
+    async def admin_devices(self) -> list[dict]:
+        """Every device with owner email attached."""
+        ...
+    async def admin_activity(self, limit: int = 100) -> list[dict]:
+        """Recent platform activity with actor email attached."""
+        ...
 
     # ── access requests + user blocking ───────────────────────────────────
     async def request_access(self, requester_id: str, folder_id: str, role: str) -> dict: ...
@@ -500,6 +506,14 @@ class InMemoryDeviceStore:
                        ("online", "connected")),
             })
         return out
+
+    async def admin_devices(self) -> list[dict]:
+        return [{**d, "owner_email": self._emails.get(d.get("owner_id"))}
+                for d in self._devices.values()]
+
+    async def admin_activity(self, limit: int = 100) -> list[dict]:
+        return [{**a, "actor_email": self._emails.get(a.get("actor_id"))}
+                for a in getattr(self, "_activity", [])[:limit]]
 
     async def redeem_pairing(
         self, code: str, agent_version: str | None,
