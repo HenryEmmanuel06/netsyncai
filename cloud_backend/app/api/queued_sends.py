@@ -25,6 +25,7 @@ from app.networking.connections import manager
 from app.protocol import PERM_DOWNLOAD, PERM_UPLOAD
 from app.security.jwt import AuthContext
 from app.services import lan_transfers
+from app.services import transfer_log
 from app.services.activity import log_activity
 from app.services.device_registry import DeviceStore
 
@@ -106,6 +107,52 @@ async def cancel_send(
     return {"cancelled": send_id}
 
 
+# ── transfer history (every orchestrated move, persistent) ───────────────────
+
+@router.get("/transfer-history")
+@_map_errors
+async def transfer_history(
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    """Persistent transfer log — rows + live in-flight progress merged +
+    pending sends surfaced as 'waiting for the PC to come online'."""
+    rows = await store.list_transfer_history(auth.user_id)
+    for row in rows:
+        if row["status"] in ("starting", "active"):
+            s = lan_transfers.get(row["id"])
+            if s is not None:
+                row.update({"received": s["received"], "size": s["size"],
+                            "status": s["status"], "error": s["error"]})
+    # queued sends that haven't started delivering read as waiting —
+    # once delivering they exist as history rows already
+    for q in await store.list_pending_sends(auth.user_id):
+        if q["status"] != "queued":
+            continue
+        try:
+            dst = await store.get_device_by_id(q["dst_device_id"])
+            dst_name = dst.name
+        except Exception:
+            dst_name = q["dst_device_id"]
+        rows.insert(0, {
+            "id": f"queue-{q['id']}", "name": q["name"], "mode": "queued",
+            "status": "waiting", "size": 0, "received": 0,
+            "src_device_id": q["src_device_id"],
+            "dst_device_id": q["dst_device_id"], "dst_name": dst_name,
+            "created_at": q["created_at"], "queue_id": q["id"],
+        })
+    return {"history": rows}
+
+
+@router.delete("/transfer-history")
+@_map_errors
+async def clear_history(
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    return {"cleared": await store.clear_transfer_history(auth.user_id)}
+
+
 # ── delivery ─────────────────────────────────────────────────────────────────
 
 async def flush_pending_sends(store: DeviceStore, device_id: str) -> None:
@@ -146,6 +193,15 @@ async def _deliver(store: DeviceStore, row: dict) -> None:
     lan_transfers.create(
         tid, row["owner_id"], row["src_device_id"], row["dst_device_id"],
         dst_name, row["src_path"], row["name"], mode="relay")
+    try:
+        await store.record_transfer(
+            tid, row["owner_id"], row["name"],
+            src_device_id=row["src_device_id"],
+            dst_device_id=row["dst_device_id"], dst_name=dst_name,
+            mode="relay", status="starting")
+        asyncio.create_task(transfer_log.watch_and_record(store, tid))
+    except Exception:
+        log.exception("record_transfer failed")
     transfers.listen(
         tid, lambda env: lan_transfers.observe(
             tid, env.type.value, env.payload))

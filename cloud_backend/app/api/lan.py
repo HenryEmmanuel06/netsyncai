@@ -37,6 +37,7 @@ from app.protocol import PERM_DOWNLOAD
 from app.schemas.files import PathRequest
 from app.security.jwt import AuthContext
 from app.services import lan_transfers
+from app.services import transfer_log
 from app.services.activity import log_activity
 from app.services.device_registry import DeviceStore
 
@@ -126,6 +127,11 @@ async def lan_download(
     lan_transfers.create(
         transfer_id, auth.user_id, device_id, rdev.id, rdev.name, body.path, name,
     )
+    await store.record_transfer(
+        transfer_id, auth.user_id, name, src_device_id=device_id,
+        dst_device_id=rdev.id, dst_name=rdev.name, mode="lan",
+        status="starting")
+    asyncio.create_task(transfer_log.watch_and_record(store, transfer_id))
     asyncio.create_task(_push_then_finish(device_id, {
         "transfer_id": transfer_id,
         "token": token,
@@ -297,6 +303,11 @@ async def transfer_to(
                 transfer_id, auth.user_id, device_id, receiver["device_id"],
                 receiver["name"], body.path, name, mode="lan",
             )
+            await store.record_transfer(
+                transfer_id, auth.user_id, name, src_device_id=device_id,
+                dst_device_id=receiver["device_id"], dst_name=receiver["name"],
+                mode="lan", status="starting")
+            asyncio.create_task(transfer_log.watch_and_record(store, transfer_id))
             asyncio.create_task(_push_then_finish(device_id, {
                 "transfer_id": transfer_id,
                 "token": token,
@@ -315,12 +326,18 @@ async def transfer_to(
         transfer_id, auth.user_id, device_id, receiver["device_id"],
         receiver["name"], body.path, name, mode="relay",
     )
+    await store.record_transfer(
+        transfer_id, auth.user_id, name, src_device_id=device_id,
+        dst_device_id=receiver["device_id"], dst_name=receiver["name"],
+        mode="relay", status="starting")
+    asyncio.create_task(transfer_log.watch_and_record(store, transfer_id))
     transfers.listen(
         transfer_id,
         lambda env: lan_transfers.observe(transfer_id, env.type.value, env.payload),
     )
     asyncio.create_task(_relay_transfer(
-        device_id, receiver["device_id"], transfer_id, body.path, name))
+        device_id, receiver["device_id"], transfer_id, body.path, name,
+        owner_dst=True))         # receivers are always the caller's own PC
     await log_activity(store, auth.user_id, "file.relay_download",
                        device_id=device_id, target=body.path,
                        metadata={"receiver": receiver["name"]})

@@ -480,7 +480,9 @@ async def download(
                  timeout=TRANSFER_TIMEOUT)
     )
 
-    return await _download_response(queue, dispatch_task, transfer_id)
+    return await _download_response(
+        queue, dispatch_task, transfer_id,
+        store=store, user_id=auth.user_id, src_device_id=device_id)
 
 
 async def _next_envelope(queue, dispatch_task) -> Envelope:
@@ -507,8 +509,12 @@ async def _next_envelope(queue, dispatch_task) -> Envelope:
     return get_task.result()
 
 
-async def _download_response(queue, dispatch_task, transfer_id):
-    """Wait for TRANSFER_BEGIN so we can set filename/size headers."""
+async def _download_response(queue, dispatch_task, transfer_id,
+                             store=None, user_id=None, src_device_id=None):
+    """Wait for TRANSFER_BEGIN so we can set filename/size headers.
+    `store`+`user_id` are present for user-initiated downloads so the
+    move lands in transfer history; link downloads pass None (the
+    owner's record lives in share_links.downloads instead)."""
     try:
         first = await _next_envelope(queue, dispatch_task)
     except (CommandFailed, CommandTimeout):
@@ -519,6 +525,13 @@ async def _download_response(queue, dispatch_task, transfer_id):
         raise CommandFailed("agent did not begin transfer")
     begin = TransferBegin.model_validate(first.payload)
     hasher = hashlib.sha256()
+    if store is not None and user_id is not None:
+        try:
+            await store.record_transfer(
+                transfer_id, user_id, begin.name, src_device_id=src_device_id,
+                mode="browser-down", status="active")
+        except Exception:
+            pass
 
     async def body():
         try:
@@ -534,6 +547,22 @@ async def _download_response(queue, dispatch_task, transfer_id):
                     break
                 elif env.type is MessageType.TRANSFER_ABORT:
                     raise CommandFailed(env.payload.get("reason", "aborted"))
+            try:
+                if store is not None:
+                    await store.update_transfer(
+                        transfer_id, status="done",
+                        received=begin.size, size=begin.size)
+            except Exception:
+                pass
+        except Exception as exc:
+            try:
+                if store is not None:
+                    await store.update_transfer(
+                        transfer_id, status="failed",
+                        error=getattr(exc, "error", str(exc)))
+            except Exception:
+                pass
+            raise
         finally:
             transfers.unregister(transfer_id)
             await dispatch_task
@@ -605,8 +634,29 @@ async def upload(
     # A flat timeout kills large uploads: the bytes still draining through
     # the relay to the agent scale with the file size, so the budget must
     # too — floor at TRANSFER_TIMEOUT, then ~100 KB/s worst case on top.
-    result = await dispatcher.await_result(
-        step_id, timeout=max(TRANSFER_TIMEOUT, total / (100 * 1024)))
+    try:
+        await store.record_transfer(
+            transfer_id, auth.user_id, filename,
+            dst_device_id=device_id, mode="browser-up", status="active")
+    except Exception:
+        pass
+    try:
+        result = await dispatcher.await_result(
+            step_id, timeout=max(TRANSFER_TIMEOUT, total / (100 * 1024)))
+        try:
+            await store.update_transfer(
+                transfer_id, status="done",
+                received=result.get("size") or total, size=total)
+        except Exception:
+            pass
+    except Exception as exc:
+        try:
+            await store.update_transfer(
+                transfer_id, status="failed",
+                error=getattr(exc, "error", str(exc)))
+        except Exception:
+            pass
+        raise
     await log_activity(store, auth.user_id, "file.uploaded", device_id=device_id,
                        target=result.get("written", path), metadata={"size": total})
     return result

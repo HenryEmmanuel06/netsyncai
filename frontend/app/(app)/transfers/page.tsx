@@ -35,11 +35,20 @@ interface SyncRow {
   deviceName: string;
 }
 
+interface HistoryRow {
+  id: string; name: string; mode: string; status: string;
+  size: number; received: number; error?: string;
+  src_device_id?: string; dst_device_id?: string; dst_name?: string;
+  created_at?: string; queue_id?: string;
+}
+
 export default function TransfersPage() {
   const { token } = useAuth();
   const { transfers, cancel, dismiss, clearFinished } = useTransfers();
   const [tab, setTab] = useState("ongoing");
   const [syncRows, setSyncRows] = useState<SyncRow[]>([]);
+  const [hist, setHist] = useState<HistoryRow[]>([]);
+  const [devNames, setDevNames] = useState<Map<string, string>>(new Map());
   const activeTab = TABS.find((t) => t.key === tab)!;
   const rows = [...transfers].reverse().filter(activeTab.filter);
   const counts = Object.fromEntries(TABS.map((t) => [t.key, transfers.filter(t.filter).length]));
@@ -55,6 +64,12 @@ export default function TransfersPage() {
           apiFetch<Device[]>("/api/v1/devices", token),
         ]);
         const names = new Map(devices.map((d) => [d.id, d.name]));
+        if (!dead) setDevNames(names);
+        // persistent history — survives refreshes; queued sends ride
+        // along as "waiting" rows so a parked send is always visible
+        apiFetch<{ history: HistoryRow[] }>("/api/v1/transfer-history", token)
+          .then((h) => { if (!dead) setHist(h.history); })
+          .catch(() => {});
         const lives = await Promise.all(
           sessions.filter((s) => s.state === "active").map((s) =>
             apiFetch<{ sides: LiveSide[] }>(`/api/v1/sync/${s.id}/live`, token)
@@ -97,6 +112,22 @@ export default function TransfersPage() {
     failed: syncRows.filter((r) => r.t.done && !r.t.ok).length,
   } as Record<string, number>;
 
+  // server-side history — deduped against this session's live rows
+  // (a browser download shows in both; the live row wins)
+  const localNames = new Set(transfers.map((t) => t.name));
+  const histTab = (h: HistoryRow) =>
+    activeTab.key === "ongoing"
+      ? ["starting", "active", "waiting", "delivering"].includes(h.status)
+      : activeTab.key === "completed" ? h.status === "done"
+      : h.status === "failed";
+  const histRows = hist.filter((h) => histTab(h)
+    && !(h.mode.startsWith("browser") && localNames.has(h.name)));
+  const histCounts = {
+    ongoing: hist.filter((h) => ["starting", "active", "waiting", "delivering"].includes(h.status)).length,
+    completed: hist.filter((h) => h.status === "done").length,
+    failed: hist.filter((h) => h.status === "failed").length,
+  } as Record<string, number>;
+
   return (
     <div>
       <PageHeader title="Transfers"
@@ -113,12 +144,12 @@ export default function TransfersPage() {
         {TABS.map((t) => (
           <button key={t.key} onClick={() => setTab(t.key)}
             className={`tab ${tab === t.key ? "tab-active" : ""}`}>
-            {t.label} ({counts[t.key] + (syncCounts[t.key] ?? 0)})
+            {t.label} ({counts[t.key] + (syncCounts[t.key] ?? 0) + (histCounts[t.key] ?? 0)})
           </button>
         ))}
       </div>
 
-      {rows.length === 0 && shownSync.length === 0 ? (
+      {rows.length === 0 && shownSync.length === 0 && histRows.length === 0 ? (
         <EmptyState icon={<ArrowDownToLine size={20} />} title={`No ${activeTab.label.toLowerCase()} transfers`}
           hint="Downloads and uploads from the Files page, and files moving between synced computers, appear here." />
       ) : (
@@ -126,6 +157,9 @@ export default function TransfersPage() {
           {rows.map((t) => <Row key={t.id} t={t}
             onCancel={() => cancel(t.id)} onDismiss={() => dismiss(t.id)} />)}
           {shownSync.map((r) => <SyncTransferRow key={r.key} r={r} />)}
+          {histRows.map((h) => <HistoryRowView key={h.id} h={h}
+            srcName={devNames.get(h.src_device_id ?? "") ?? "a PC"}
+            token={token} />)}
         </div>
       )}
     </div>
@@ -221,6 +255,76 @@ function Row({ t, onCancel, onDismiss }: { t: Transfer; onCancel: () => void; on
         <button className="btn btn-ghost !px-2.5 !py-1 text-xs" onClick={onCancel}>Cancel</button>
       ) : (
         <button className="btn btn-ghost !px-2.5 !py-1 text-xs" onClick={onDismiss}>Dismiss</button>
+      )}
+    </div>
+  );
+}
+
+function HistoryRowView({ h, srcName, token }: {
+  h: HistoryRow; srcName: string; token: string | null;
+}) {
+  const waiting = h.status === "waiting";
+  const active = h.status === "active" || h.status === "starting" || h.status === "delivering";
+  const done = h.status === "done";
+  const pct = h.size > 0 ? Math.min(100, Math.round((h.received / h.size) * 100)) : null;
+  const Icon = done ? Check : waiting ? Clock
+    : h.mode === "browser-up" ? ArrowUpToLine : ArrowDownToLine;
+  const when = h.created_at
+    ? new Date(h.created_at).toLocaleString([], {
+        month: "short", day: "numeric",
+        hour: "numeric", minute: "2-digit" })
+    : "";
+  return (
+    <div className="flex items-center gap-4 px-4 py-3.5">
+      <span className={`flex h-9 w-9 items-center justify-center rounded-lg ${
+        active ? "bg-[rgba(139,92,246,0.14)] text-[var(--color-accent)]"
+          : done ? "bg-[rgba(52,211,153,0.12)] text-[var(--color-online)]"
+          : waiting ? "bg-[rgba(251,191,36,0.12)] text-[var(--color-warn)]"
+          : "bg-[var(--color-surface-2)] text-[var(--color-text-dim)]"}`}>
+        <Icon size={16} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <FileIcon name={h.name} size={14} />
+          <span className="truncate text-sm font-medium">{h.name}</span>
+          {h.mode === "lan" && <span className="badge badge-purple">PC-to-PC</span>}
+          {h.mode === "relay" && <span className="badge badge-gray">cloud relay</span>}
+          {h.mode === "browser-down" && <span className="badge badge-gray">download</span>}
+          {h.mode === "browser-up" && <span className="badge badge-gray">upload</span>}
+          {waiting && <span className="badge badge-gray">queued</span>}
+        </div>
+        <div className="mt-1.5 flex items-center gap-3">
+          {active ? (
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--color-surface-3)]">
+              <div className="h-full rounded-full bg-[var(--color-primary)] transition-all"
+                style={{ width: `${pct ?? 15}%` }} />
+            </div>
+          ) : (
+            <span className="text-xs text-[var(--color-text-dim)]">
+              {waiting && h.dst_name
+                ? `waiting for ${h.dst_name} to come online`
+                : done ? `${formatBytes(h.received || h.size)} completed`
+                : (h.error ?? "transfer failed")}
+            </span>
+          )}
+        </div>
+        <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-[var(--color-text-faint)]">
+          <span className="truncate">
+            {h.dst_name
+              ? `${srcName} → ${h.dst_name}${when ? ` · ${when}` : ""}`
+              : when}
+          </span>
+        </div>
+      </div>
+      <div className="w-24 shrink-0 text-right text-xs text-[var(--color-text-dim)]">
+        {active ? (pct !== null ? `${pct}%` : formatBytes(h.received))
+                : formatBytes(h.received || h.size)}
+      </div>
+      {waiting && h.queue_id && token && (
+        <button className="btn btn-ghost !px-2.5 !py-1 text-xs"
+          onClick={() => apiFetch(`/api/v1/queued-sends/${h.queue_id}`, token, { method: "DELETE" })}>
+          Cancel
+        </button>
       )}
     </div>
   );

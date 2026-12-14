@@ -242,6 +242,21 @@ class DeviceStore(Protocol):
         self, owner_id: str, schedule_id: str, enabled: bool) -> bool: ...
     async def delete_schedule(self, owner_id: str, schedule_id: str) -> bool: ...
 
+    # ── transfer history (persistent record of every orchestrated move) ──
+    async def record_transfer(
+        self, transfer_id: str, owner_id: str, name: str, *,
+        src_device_id: str | None = None, dst_device_id: str | None = None,
+        dst_name: str | None = None, mode: str = "relay", status: str = "active"
+    ) -> dict: ...
+    async def update_transfer(
+        self, transfer_id: str, *, status: str | None = None,
+        received: int | None = None, size: int | None = None,
+        error: str | None = None
+    ) -> None: ...
+    async def list_transfer_history(
+        self, owner_id: str, limit: int = 100) -> list[dict]: ...
+    async def clear_transfer_history(self, owner_id: str) -> int: ...
+
     # ── access requests + user blocking ───────────────────────────────────
     async def request_access(self, requester_id: str, folder_id: str, role: str) -> dict: ...
     async def list_access_requests(self, user_id: str, direction: str) -> list[dict]: ...
@@ -1108,3 +1123,47 @@ class InMemoryDeviceStore:
             return False
         del self._schedules[schedule_id]
         return True
+
+    # ── transfer history ────────────────────────────────────────────────
+    async def record_transfer(
+        self, transfer_id: str, owner_id: str, name: str, *,
+        src_device_id: str | None = None, dst_device_id: str | None = None,
+        dst_name: str | None = None, mode: str = "relay", status: str = "active"
+    ) -> dict:
+        if not hasattr(self, "_xfer_hist"):
+            self._xfer_hist = {}
+        row = {"id": transfer_id, "owner_id": owner_id, "name": name,
+               "src_device_id": src_device_id, "dst_device_id": dst_device_id,
+               "dst_name": dst_name, "mode": mode, "status": status,
+               "size": 0, "received": 0, "error": None,
+               "created_at": time.time(), "updated_at": time.time()}
+        self._xfer_hist[transfer_id] = row
+        return row
+
+    async def update_transfer(
+        self, transfer_id: str, *, status: str | None = None,
+        received: int | None = None, size: int | None = None,
+        error: str | None = None
+    ) -> None:
+        row = getattr(self, "_xfer_hist", {}).get(transfer_id)
+        if row is None:
+            return
+        for k, v in (("status", status), ("received", received),
+                     ("size", size), ("error", error)):
+            if v is not None:
+                row[k] = v
+        row["updated_at"] = time.time()
+
+    async def list_transfer_history(
+        self, owner_id: str, limit: int = 100) -> list[dict]:
+        rows = [r for r in getattr(self, "_xfer_hist", {}).values()
+                if r["owner_id"] == owner_id]
+        rows.sort(key=lambda r: r["created_at"], reverse=True)
+        return rows[:limit]
+
+    async def clear_transfer_history(self, owner_id: str) -> int:
+        doomed = [k for k, r in getattr(self, "_xfer_hist", {}).items()
+                  if r["owner_id"] == owner_id]
+        for k in doomed:
+            del self._xfer_hist[k]
+        return len(doomed)
