@@ -619,8 +619,17 @@ function FilesInner() {
   async function openEntry(e: RemoteFileEntry) {
     if (e.is_dir) return open(e);
     if (!picker) return;
+    // a browser-click previewable file always previews in-app — even on
+    // your own PC's files, since the click may be coming from a phone
+    // where "open on the laptop" is useless. "Open on {PC}" lives in
+    // the ⋯ menu for when opening it there is what you want.
+    if (PREVIEW_RE.test(e.name)) {
+      await previewEntry(e);
+      return;
+    }
     if (!picker.shared) {
-      // own device — open the file right on that PC's screen
+      // own device, not browser-viewable — open it right on that PC's
+      // screen through its agent
       setError(null);
       try {
         await apiFetch(`/api/v1/devices/${picker.deviceId}/open`, token!, {
@@ -632,12 +641,7 @@ function FilesInner() {
       }
       return;
     }
-    // colleague's file — inline preview panel when the browser can show
-    // it, else ask before downloading
-    if (PREVIEW_RE.test(e.name)) {
-      await previewEntry(e);
-      return;
-    }
+    // colleague's file the browser can't show — ask before downloading
     setOpenConfirm(e);
   }
 
