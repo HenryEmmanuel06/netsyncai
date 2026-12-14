@@ -271,6 +271,12 @@ def test_guess_query_patterns():
         "@Downloads how many pdfs are in this folder") == "pdfs"
     assert _guess_query("how many pdf files are in Downloads") == "pdf"
     assert _guess_query("count the jpg files on @uche") == "jpg"
+    # "files that have X in its name"
+    assert _guess_query("list files that have ibeh in its name") == "ibeh"
+    assert _guess_query("show files containing draft") == "draft"
+    # category words survive as the term (resolve_mentions maps them)
+    assert _guess_query("how many document files in @X") == "document"
+    assert _guess_query("list only excel files") == "excel"
 
 
 def test_search_type_word_flips_to_ext():
@@ -292,6 +298,30 @@ def test_model_supplied_plural_type_flips_to_ext():
     steps = [PlanStep(tool="search_files", args={"query": "pdfs"})]
     resolve_mentions(steps, [], "list pdfs")
     assert steps[0].args["ext"] == "pdf"
+    assert steps[0].args["query"] == ""
+
+
+def test_document_category_becomes_exts_marker():
+    """'how many document files' → multi-ext backend filter."""
+    from app.ai.planner import resolve_mentions, validate_steps
+    steps = [PlanStep(tool="search_files", args={})]
+    resolve_mentions(steps, [
+        {"ref": "@Downloads", "kind": "folder", "device_name": "PC",
+         "path": r"C:\u\Downloads", "access": "owner"},
+    ], "how many document files are in @Downloads")
+    assert steps[0].args["_ext_label"] == "document"
+    assert ".pdf" in steps[0].args["_exts"]
+    assert ".xlsx" in steps[0].args["_exts"]
+    assert steps[0].args["query"] == ""
+    validate_steps(steps)
+
+
+def test_excel_category_becomes_exts_marker():
+    """'only excel files' → xls/xlsx only."""
+    from app.ai.planner import resolve_mentions
+    steps = [PlanStep(tool="search_files", args={"query": "excel"})]
+    resolve_mentions(steps, [], "list only excel files")
+    assert steps[0].args["_exts"] == [".xls", ".xlsx", ".xlsm", ".csv"]
     assert steps[0].args["query"] == ""
 
 

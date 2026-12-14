@@ -37,7 +37,11 @@ DESTRUCTIVE_TOOLS = {
 
 TOOL_ARG_SCHEMAS: dict[str, dict[str, Any]] = {
     "browse_folder": {"path": str},
-    "search_files": {"query": str, "ext": str, "limit": int, "path": str},
+    # _exts/_ext_label are set by the backend healer for category
+    # searches ("documents", "excel") — ai.py pops them and filters
+    # results server-side, so no agent version support is needed
+    "search_files": {"query": str, "ext": str, "limit": int, "path": str,
+                     "_exts": list, "_ext_label": str},
     "download_file": {"path": str},
     "rename_file": {"path": str, "new_name": str},
     "move_file": {"src": str, "dst": str},
@@ -139,9 +143,12 @@ Rules:
 - If the request is ambiguous, produce a single get_device_status or
   browse_folder step to gather info rather than guessing destructive ops.
 - Count/type questions are searchable — "how many pdfs in @Downloads"
-  → search_files {ext:"pdf"} scoped to that folder. NEVER reply that
-  you need a search term; the file type IS the search. Emit ONE
-  search step per folder — identical steps count the same files twice.
+  → search_files {ext:"pdf"} scoped to that folder; category asks
+  ("documents", "excel files", "videos") → search_files {query:<the
+  category word>}; the backend expands it to the right extensions.
+  NEVER reply that you need a search term; the file type IS the
+  search. Emit ONE search step per folder — identical steps count the
+  same files twice.
 - If the question can be answered from the context (e.g. which folders
   are shared, the caller's role on them, whether a device is offline),
   answer in "summary" with "steps": [] — never fake a tool call for
@@ -316,12 +323,20 @@ def _guess_query(prompt: str) -> str | None:
     """'files named proposals' → 'proposals';
     'files that contains ub in @Downloads' → 'ub';
     'find the report' → 'report'."""
+    # "files that have ibeh in its name" — specific phrasing first;
+    # a bare 'have' verb would eat trailing clauses like
+    # "…folders that i have viewer access on"
     m = re.search(
-        r"(?:named|called|like|contain(?:s|ing)?|match(?:ing|es)?)\s+"
-        r"[\"']?(.+?)[\"']?\s*"
-        # the term ends before a folder/location phrase or the @-mention
-        r"(?:\s+(?:in|inside|within|under|on|from)\s+.+|\s*@.+|[.?!]?\s*)$",
-        prompt, re.I)
+        r"(?:have|has|with|containing?)\s+[\"']?(\w[\w.-]*?)\s*[\"']?\s+"
+        r"in\s+(?:the\s+|its\s+|their\s+)?name\b", prompt, re.I)
+    if not m:
+        m = re.search(
+            r"(?:named|called|like|contain(?:s|ing)?|match(?:ing|es)?)\s+"
+            r"[\"']?(.+?)[\"']?\s*"
+            # the term ends before a folder/location phrase or the
+            # @-mention
+            r"(?:\s+(?:in|inside|within|under|on|from)\s+.+|\s*@.+|[.?!]?\s*)$",
+            prompt, re.I)
     if not m:
         m = re.search(
             r"(?:search(?:ing)?|find|look(?:ing)?\s+for|for)\s+"
@@ -334,26 +349,51 @@ def _guess_query(prompt: str) -> str | None:
         # whether it's an ext or a name term
         m = re.search(
             r"(?:all(?:\s+the)?|every|each|list(?:\s+of)?|show(?:\s+me)?|"
-            r"how\s+many|many|count|number\s+of)"
+            r"how\s+many|many|count|number\s+of|only(?:\s+the)?|"
+            r"just(?:\s+the)?|some)"
             r"\s+(\w[\w.-]*?)\s+files?", prompt, re.I)
     if not m:
         # "all the pdf on @uche", "how many pdfs are in @Downloads" —
         # term followed by a verb or location/device preposition
         m = re.search(
             r"(?:all(?:\s+the)?|every|each|any|my|the|those|these|"
-            r"list(?:\s+of)?|how\s+many|many|count|number\s+of)\s+"
+            r"list(?:\s+of)?|how\s+many|many|count|number\s+of|"
+            r"only(?:\s+the)?|just(?:\s+the)?|some)\s+"
             r"(\w[\w.-]*?)\s*(?:files?)?\s*"
             r"(?:are|is|on|in|inside|within|under|from|shared|that|with)\b",
             prompt, re.I)
     if not m:
         return None
-    q = re.sub(r"\s*(files?|folders?|documents?)\s*$", "", m.group(1).strip())
+    q = re.sub(r"\s*(files?|folders?)\s*$", "", m.group(1).strip())
     return q or None
 
 
 _EXT_WORD = re.compile(
     r"^(?:pdf|docx?|xlsx?|pptx?|txt|md|csv|json|xml|html?|png|jpe?g|gif|"
     r"webp|svg|mp4|mkv|mov|avi|mp3|wav|zip|rar|7z)$", re.I)
+
+# category words → the extensions they cover; ai.py filters results
+# server-side (any agent version works). Singulars only — the caller
+# tries the plural-stripped form too.
+_TYPE_FILTERS: dict[str, list[str]] = {
+    "document": [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt",
+                 ".pptx", ".txt", ".md", ".csv", ".rtf", ".odt"],
+    "excel": [".xls", ".xlsx", ".xlsm", ".csv"],
+    "spreadsheet": [".xls", ".xlsx", ".xlsm", ".csv", ".ods"],
+    "word": [".doc", ".docx", ".rtf", ".odt"],
+    "powerpoint": [".ppt", ".pptx", ".ppsx"],
+    "presentation": [".ppt", ".pptx", ".ppsx", ".key"],
+    "image": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
+              ".bmp", ".heic"],
+    "picture": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
+                ".bmp", ".heic"],
+    "photo": [".jpg", ".jpeg", ".png", ".heic", ".webp"],
+    "video": [".mp4", ".mkv", ".mov", ".avi", ".webm", ".wmv", ".m4v"],
+    "movie": [".mp4", ".mkv", ".mov", ".avi", ".webm", ".wmv", ".m4v"],
+    "audio": [".mp3", ".wav", ".flac", ".m4a", ".ogg", ".aac"],
+    "music": [".mp3", ".wav", ".flac", ".m4a", ".ogg", ".aac"],
+    "archive": [".zip", ".rar", ".7z", ".tar", ".gz"],
+}
 
 
 def resolve_mentions(
@@ -373,18 +413,28 @@ def resolve_mentions(
         if s.tool == "search_files":
             if "query" not in s.args:
                 s.args["query"] = _guess_query(prompt) or ""
-            # a bare type word ("pdf", plural "pdfs") as the query is a
-            # type listing, not a name search — FTS prefix "pdfs*" never
-            # hits the ext token "pdf". Flip it to the exact ext filter
-            # with an empty query so the index returns every match.
-            if "ext" not in s.args:
+            # a bare type/category word ("pdf", "pdfs", "documents",
+            # "excel") as the query is a TYPE listing, not a name search
+            # — FTS prefix "pdfs*" never hits ext token "pdf". Single
+            # extensions use the agent's exact ext filter; categories get
+            # an _exts marker ai.py filters results by server-side.
+            if "ext" not in s.args and "_exts" not in s.args:
                 base = (s.args["query"] or "").strip().lower()
-                cand = (
-                    base if _EXT_WORD.fullmatch(base)
-                    else base[:-1] if base.endswith("s")
-                    and _EXT_WORD.fullmatch(base[:-1]) else None)
-                if cand:
-                    s.args["ext"], s.args["query"] = cand, ""
+                if base:
+                    cat = base if base in _TYPE_FILTERS else (
+                        base[:-1] if base.endswith("s")
+                        and base[:-1] in _TYPE_FILTERS else None)
+                    if cat:
+                        s.args["_exts"], s.args["_ext_label"] = (
+                            _TYPE_FILTERS[cat], cat)
+                        s.args["query"] = ""
+                    else:
+                        cand = (
+                            base if _EXT_WORD.fullmatch(base)
+                            else base[:-1] if base.endswith("s")
+                            and _EXT_WORD.fullmatch(base[:-1]) else None)
+                        if cand:
+                            s.args["ext"], s.args["query"] = cand, ""
             # a @folder mention also scopes the search to that folder
             if d and "path" not in s.args:
                 s.args["path"] = d["path"]
@@ -461,6 +511,8 @@ def validate_steps(steps: list[PlanStep]) -> None:
                 raise PlanError(f"step {i}: '{s.tool}.{arg}' must be a string")
             if want is int and not isinstance(val, int):
                 raise PlanError(f"step {i}: '{s.tool}.{arg}' must be an int")
+            if want is list and not isinstance(val, list):
+                raise PlanError(f"step {i}: '{s.tool}.{arg}' must be a list")
 
 
 def dedupe_steps(steps: list[PlanStep]) -> list[PlanStep]:

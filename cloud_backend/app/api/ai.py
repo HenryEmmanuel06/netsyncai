@@ -415,10 +415,16 @@ async def run_task(
                         queue, task, tid, auth.user_id)
                 else:
                     # path on search_files is a result-scope filter — the
-                    # agent searches its whole index; we trim here
+                    # agent searches its whole index; we trim here.
+                    # _exts/_ext_label are backend-only markers from the
+                    # planner heal (category searches like "documents") —
+                    # never sent to the agent; results are filtered here
                     args = dict(step.args)
                     scope = (args.pop("path", None)
                              if step.tool == "search_files" else None)
+                    exts = ({e.lower() for e in args.pop("_exts")}
+                            if step.tool == "search_files"
+                            and "_exts" in args else set())
                     if step.tool == "get_device_status":
                         # merge live session stats with system facts so
                         # the chat card shows the whole picture — agents
@@ -440,6 +446,10 @@ async def run_task(
                         entry.result["results"] = [
                             r for r in entry.result.get("results", [])
                             if _under(r.get("path", ""), scope)]
+                    if exts and isinstance(entry.result, dict):
+                        entry.result["results"] = [
+                            r for r in entry.result.get("results", [])
+                            if (r.get("ext") or "").lower() in exts]
                 entry.ok = True
             except DeviceOffline:
                 entry.ok, entry.error = False, "device is offline"
@@ -476,12 +486,15 @@ async def run_task(
             n = sum(len(s.result["results"]) for s in counted)
             ext = next(
                 (s.args.get("ext") or "" for s in counted), "").lstrip(".")
+            cat = next(
+                (s.args.get("_ext_label") or "" for s in counted), "")
             scope = next(
                 (s.args.get("path") for s in counted if s.args.get("path")),
                 "")
             label = (scope.replace("/", "\\").rstrip("\\")
                      .rsplit("\\", 1)[-1] if scope else "")
-            word = f"{ext.upper()} file" if ext else "file"
+            word = (f"{ext.upper()} file" if ext
+                    else f"{cat} file" if cat else "file")
             summary = (f"There {'is' if n == 1 else 'are'} {n} {word}"
                        + ("" if n == 1 else "s")
                        + (f" in {label}." if label else "."))
