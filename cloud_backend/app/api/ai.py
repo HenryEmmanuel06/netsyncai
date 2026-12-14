@@ -21,7 +21,9 @@ import uuid
 
 from fastapi import APIRouter, Depends, Response
 
-from app.ai.planner import PlanError, generate_plan, needs_confirmation
+from app.ai.planner import (
+    PlanError, dedupe_steps, generate_plan, needs_confirmation,
+)
 from app.api.deps import current_auth, get_device_store
 from app.errors import http_404, http_422
 from app.networking import transfers
@@ -325,6 +327,11 @@ async def run_task(
     except PlanError as exc:
         raise http_422(str(exc))
 
+    # the model occasionally emits the same step twice (usually a
+    # search) — identical steps run once, or the UI shows every
+    # result duplicated
+    plan.steps = dedupe_steps(plan.steps)
+
     destructive = needs_confirmation(plan)
     execute = not destructive or req.confirm
     if destructive and not req.confirm:
@@ -456,8 +463,31 @@ async def run_task(
     await log_activity(store, auth.user_id, "ai.task", target=req.prompt[:200],
                        metadata={"steps": len(out),
                                  "ok": all(s.ok for s in out) if out else False})
+
+    # "how many pdfs in @Downloads" — the summary is authored before
+    # execution so it can't know the count; compute it from the results
+    # and state it plainly instead of leaving a wrong apology behind
+    summary = plan.summary
+    if re.search(r"\bhow many\b", req.prompt, re.I):
+        counted = [s for s in out
+                   if s.ok and isinstance(s.result, dict)
+                   and "results" in s.result]
+        if counted:
+            n = sum(len(s.result["results"]) for s in counted)
+            ext = next(
+                (s.args.get("ext") or "" for s in counted), "").lstrip(".")
+            scope = next(
+                (s.args.get("path") for s in counted if s.args.get("path")),
+                "")
+            label = (scope.replace("/", "\\").rstrip("\\")
+                     .rsplit("\\", 1)[-1] if scope else "")
+            word = f"{ext.upper()} file" if ext else "file"
+            summary = (f"There {'is' if n == 1 else 'are'} {n} {word}"
+                       + ("" if n == 1 else "s")
+                       + (f" in {label}." if label else "."))
+
     return TaskResponse(
-        summary=plan.summary,
+        summary=summary,
         needs_confirmation=destructive,
         executed=execute,
         steps=out,

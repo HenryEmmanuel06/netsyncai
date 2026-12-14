@@ -266,6 +266,33 @@ def test_guess_query_patterns():
     assert _guess_query("find files containing report.pdf") == "report.pdf"
     assert _guess_query("files named foo in @Docs") == "foo"
     assert _guess_query("delete the folder") is None
+    # count/list questions extract the type term
+    assert _guess_query(
+        "@Downloads how many pdfs are in this folder") == "pdfs"
+    assert _guess_query("how many pdf files are in Downloads") == "pdf"
+    assert _guess_query("count the jpg files on @uche") == "jpg"
+
+
+def test_search_type_word_flips_to_ext():
+    """'how many pdfs' → exact ext filter, not a name search."""
+    from app.ai.planner import resolve_mentions
+    steps = [PlanStep(tool="search_files", args={})]
+    resolve_mentions(steps, [
+        {"ref": "@Downloads", "kind": "folder", "device_name": "PC",
+         "path": r"C:\u\Downloads", "access": "owner"},
+    ], "@Downloads how many pdfs are in this folder")
+    assert steps[0].args["ext"] == "pdf"
+    assert steps[0].args["query"] == ""
+    assert steps[0].args["path"] == r"C:\u\Downloads"
+
+
+def test_model_supplied_plural_type_flips_to_ext():
+    """Model wrote query='pdfs' itself — still becomes an ext filter."""
+    from app.ai.planner import resolve_mentions
+    steps = [PlanStep(tool="search_files", args={"query": "pdfs"})]
+    resolve_mentions(steps, [], "list pdfs")
+    assert steps[0].args["ext"] == "pdf"
+    assert steps[0].args["query"] == ""
 
 
 def test_resolve_mentions_search_scopes_to_folder():

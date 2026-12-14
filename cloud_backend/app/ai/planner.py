@@ -97,7 +97,9 @@ Convert the user's request into a JSON plan of tool calls.
 Available tools and required args:
 - browse_folder {path} — list a directory on a device
 - search_files {query, ext?, limit?, path?} — search the device's file
-  index; path scopes the results to that folder
+  index; path scopes the results to that folder. For "how many X /
+  list all X files" set ext to the type — empty query + ext returns
+  every file of that type
 - download_file {path} — fetch a file
 - rename_file {path, new_name}
 - move_file {src, dst} — move (cut + paste) a file/folder on ONE
@@ -136,6 +138,10 @@ Rules:
   should ask its owner to upgrade them.
 - If the request is ambiguous, produce a single get_device_status or
   browse_folder step to gather info rather than guessing destructive ops.
+- Count/type questions are searchable — "how many pdfs in @Downloads"
+  → search_files {ext:"pdf"} scoped to that folder. NEVER reply that
+  you need a search term; the file type IS the search. Emit ONE
+  search step per folder — identical steps count the same files twice.
 - If the question can be answered from the context (e.g. which folders
   are shared, the caller's role on them, whether a device is offline),
   answer in "summary" with "steps": [] — never fake a tool call for
@@ -323,18 +329,22 @@ def _guess_query(prompt: str) -> str | None:
             r"(?:named|called|like|matching)?\s*[\"']?(.+?)[\"']?\s*[.?!]?\s*$",
             prompt, re.I)
     if not m:
-        # "all the pdf files", "list of jpg files" — the term precedes
-        # "files"; the caller decides whether it's an ext or a name term
+        # "all the pdf files", "list of jpg files", "how many pdf
+        # files" — the term precedes "files"; the caller decides
+        # whether it's an ext or a name term
         m = re.search(
-            r"(?:all(?:\s+the)?|every|each|list(?:\s+of)?|show(?:\s+me)?)"
+            r"(?:all(?:\s+the)?|every|each|list(?:\s+of)?|show(?:\s+me)?|"
+            r"how\s+many|many|count|number\s+of)"
             r"\s+(\w[\w.-]*?)\s+files?", prompt, re.I)
     if not m:
-        # "all the pdf on @uche", "the jpg inside @Downloads" — term
-        # followed by a location/device preposition
+        # "all the pdf on @uche", "how many pdfs are in @Downloads" —
+        # term followed by a verb or location/device preposition
         m = re.search(
-            r"(?:all(?:\s+the)?|every|each|any|my|the|those|these|list(?:\s+of)?)\s+"
+            r"(?:all(?:\s+the)?|every|each|any|my|the|those|these|"
+            r"list(?:\s+of)?|how\s+many|many|count|number\s+of)\s+"
             r"(\w[\w.-]*?)\s*(?:files?)?\s*"
-            r"(?:on|in|inside|within|under|from|shared|that|with)\b", prompt, re.I)
+            r"(?:are|is|on|in|inside|within|under|from|shared|that|with)\b",
+            prompt, re.I)
     if not m:
         return None
     q = re.sub(r"\s*(files?|folders?|documents?)\s*$", "", m.group(1).strip())
@@ -362,13 +372,19 @@ def resolve_mentions(
         used: dict | None = None
         if s.tool == "search_files":
             if "query" not in s.args:
-                q = _guess_query(prompt)
-                # "all the pdf files" — an extension word becomes ext, so
-                # the listing matches by type instead of the literal name
-                if q and _EXT_WORD.fullmatch(q):
-                    s.args.setdefault("ext", q.lower())
-                    q = ""
-                s.args["query"] = q or ""
+                s.args["query"] = _guess_query(prompt) or ""
+            # a bare type word ("pdf", plural "pdfs") as the query is a
+            # type listing, not a name search — FTS prefix "pdfs*" never
+            # hits the ext token "pdf". Flip it to the exact ext filter
+            # with an empty query so the index returns every match.
+            if "ext" not in s.args:
+                base = (s.args["query"] or "").strip().lower()
+                cand = (
+                    base if _EXT_WORD.fullmatch(base)
+                    else base[:-1] if base.endswith("s")
+                    and _EXT_WORD.fullmatch(base[:-1]) else None)
+                if cand:
+                    s.args["ext"], s.args["query"] = cand, ""
             # a @folder mention also scopes the search to that folder
             if d and "path" not in s.args:
                 s.args["path"] = d["path"]
