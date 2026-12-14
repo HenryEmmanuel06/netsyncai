@@ -1197,13 +1197,13 @@ class SupabaseDeviceStore:
     # ── offline send queue ──────────────────────────────────────────────
     async def queue_pending_send(
         self, owner_id: str, src_device_id: str, dst_device_id: str,
-        src_path: str, name: str
+        src_path: str, name: str, dst_path: str | None = None
     ) -> dict:
         r = await self._client.post(
             "/pending_sends",
             json={"owner_id": owner_id, "src_device_id": src_device_id,
                   "dst_device_id": dst_device_id, "src_path": src_path,
-                  "name": name},
+                  "name": name, "dst_path": dst_path},
         )
         r.raise_for_status()
         return r.json()[0]
@@ -1212,8 +1212,8 @@ class SupabaseDeviceStore:
         r = await self._client.get(
             "/pending_sends",
             params={"owner_id": f"eq.{owner_id}",
-                    "select": "id,src_device_id,dst_device_id,src_path,name,"
-                              "status,error,created_at,delivered_at",
+                    "select": "id,src_device_id,dst_device_id,src_path,dst_path,"
+                              "name,status,error,created_at,delivered_at,transfer_id",
                     "order": "created_at.desc"},
         )
         r.raise_for_status()
@@ -1223,6 +1223,8 @@ class SupabaseDeviceStore:
         r = await self._client.get(
             "/pending_sends",
             params={"status": "eq.queued",
+                    "select": "id,owner_id,src_device_id,dst_device_id,src_path,"
+                              "dst_path,name",
                     "or": f"(src_device_id.eq.{device_id},"
                           f"dst_device_id.eq.{device_id})"},
         )
@@ -1262,12 +1264,13 @@ class SupabaseDeviceStore:
     # ── public share links ──────────────────────────────────────────────
     async def create_share_link(
         self, owner_id: str, device_id: str, path: str,
-        expires_at, password_hash: str | None
+        expires_at, password_hash: str | None, one_time: bool = False
     ) -> dict:
         r = await self._client.post(
             "/share_links",
             json={"owner_id": owner_id, "device_id": device_id, "path": path,
-                  "expires_at": expires_at, "password_hash": password_hash},
+                  "expires_at": expires_at, "password_hash": password_hash,
+                  "one_time": one_time},
         )
         r.raise_for_status()
         return r.json()[0]
@@ -1284,7 +1287,7 @@ class SupabaseDeviceStore:
         r = await self._client.get(
             "/share_links",
             params={"owner_id": f"eq.{owner_id}",
-                    "select": "id,device_id,path,expires_at,downloads,created_at",
+                    "select": "id,device_id,path,expires_at,one_time,downloads,created_at",
                     "order": "created_at.desc"},
         )
         r.raise_for_status()

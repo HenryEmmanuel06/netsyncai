@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
@@ -148,6 +149,12 @@ def _norm_under(path: str, root: str) -> bool:
     return p == r or p.startswith(r + "\\")
 
 
+# the @-picker calls this per keystroke — same query, same answer, so
+# a short cache keeps repeat/backspace typing off the agent fan-out
+_search_cache: dict[str, tuple[float, dict]] = {}
+_SEARCH_CACHE_TTL = 30.0
+
+
 @router.get("/files/search-all")
 async def search_all(
     q: str = Query(min_length=1, max_length=200),
@@ -156,6 +163,10 @@ async def search_all(
     store: DeviceStore = Depends(get_device_store),
 ):
     """Fan out search_files to every online reachable device and merge."""
+    cache_key = f"{auth.user_id}|{q.strip().lower()}|{ext or ''}"
+    hit = _search_cache.get(cache_key)
+    if hit is not None and hit[0] > time.time():
+        return hit[1]
     visible = await _visible_devices(auth, store)
 
     async def one(device_id: str, meta: dict) -> dict:
@@ -198,4 +209,8 @@ async def search_all(
 
     per_device = await asyncio.gather(*[one(d, m) for d, m in visible.items()])
     total = sum(len(d["results"]) for d in per_device)
-    return {"query": q, "total": total, "devices": per_device}
+    resp = {"query": q, "total": total, "devices": per_device}
+    if len(_search_cache) > 500:
+        _search_cache.clear()
+    _search_cache[cache_key] = (time.time() + _SEARCH_CACHE_TTL, resp)
+    return resp

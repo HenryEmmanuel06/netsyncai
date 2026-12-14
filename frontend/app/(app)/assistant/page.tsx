@@ -423,10 +423,15 @@ export default function AssistantPage() {
   }
 
   // live file suggestions — the "see all results" pool is the agent search
+  const searchCache = useRef(new Map<string, MentionItem[]>());
   useEffect(() => {
     if (!mention || !token) return;
-    const q = mention.frag.trim();
+    const q = mention.frag.trim().toLowerCase();
     if (q.length < 2) { setFileItems([]); return; }
+    // keystrokes mostly extend or rewind the same query — cache the
+    // merged result per query so backspacing/retyping is instant
+    const hit = searchCache.current.get(q);
+    if (hit) { setFileItems(hit); return; }
     const t = setTimeout(async () => {
       setFileBusy(true);
       try {
@@ -453,12 +458,14 @@ export default function AssistantPage() {
           }
         }
         setFileItems(items);
+        if (searchCache.current.size > 60) searchCache.current.clear();
+        searchCache.current.set(q, items);
       } catch {
         setFileItems([]);
       } finally {
         setFileBusy(false);
       }
-    }, 250);
+    }, 400);
     return () => clearTimeout(t);
   }, [mention?.frag, token]);
 

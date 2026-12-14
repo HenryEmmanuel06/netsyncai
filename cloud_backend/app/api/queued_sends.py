@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from app.api.deps import current_auth, get_device_store
 from app.api.files import _authorize, _map_errors, _owner_args
 from app.api.lan import _relay_transfer
-from app.errors import http_404
+from app.errors import http_403, http_404
 from app.networking import transfers
 from app.networking.connections import manager
 from app.protocol import PERM_DOWNLOAD, PERM_UPLOAD
@@ -37,6 +37,7 @@ class QueueSendRequest(BaseModel):
     src_device_id: str
     src_path: str
     dst_device_id: str
+    dst_path: str | None = None   # shared-root dir on a colleague PC
 
 
 @router.post("/queued-sends")
@@ -49,11 +50,26 @@ async def queue_send(
     """Park a device→device send until both ends are online. Permissions
     are validated now; the delivery happens later without the user."""
     await _authorize(body.src_device_id, auth, store, body.src_path, PERM_DOWNLOAD)
-    await _authorize(body.dst_device_id, auth, store, "", PERM_UPLOAD)
+    # own device → plain upload auth; a colleague destination must sit
+    # inside a folder shared to the caller with editor access
+    try:
+        await store.get_device(auth.user_id, body.dst_device_id)
+        dst_owned = True
+    except Exception:
+        dst_owned = False
+    if dst_owned:
+        await _authorize(body.dst_device_id, auth, store, "", PERM_UPLOAD)
+    else:
+        bits = await store.effective_permissions(
+            auth.user_id, body.dst_device_id, body.dst_path or "")
+        if not (bits & PERM_UPLOAD):
+            raise http_403(
+                "the destination isn't inside a folder shared with you "
+                "for editing")
     name = body.src_path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
     row = await store.queue_pending_send(
         auth.user_id, body.src_device_id, body.dst_device_id,
-        body.src_path, name)
+        body.src_path, name, dst_path=body.dst_path)
     await log_activity(store, auth.user_id, "file.send_queued",
                        device_id=body.src_device_id, target=body.src_path,
                        metadata={"receiver_device": body.dst_device_id})
@@ -206,7 +222,8 @@ async def _deliver(store: DeviceStore, row: dict) -> None:
         tid, lambda env: lan_transfers.observe(
             tid, env.type.value, env.payload))
     await _relay_transfer(row["src_device_id"], row["dst_device_id"], tid,
-                          row["src_path"], row["name"], owner_dst=dst_owned)
+                          row["src_path"], row["name"], owner_dst=dst_owned,
+                          dst_path=row.get("dst_path"))
     s = lan_transfers.get(tid)
     ok = s is not None and s["status"] == "done"
     try:

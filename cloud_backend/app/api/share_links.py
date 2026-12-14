@@ -39,6 +39,7 @@ class CreateLinkRequest(BaseModel):
     path: str
     expires_hours: int = 24 * 7
     password: str | None = None
+    one_time: bool = False
 
 
 @router.post("/devices/{device_id}/share-links")
@@ -55,7 +56,8 @@ async def create_link(
     row = await store.create_share_link(
         auth.user_id, device_id, body.path, expires.isoformat(),
         hashlib.sha256(body.password.encode()).hexdigest()
-        if body.password else None)
+        if body.password else None,
+        one_time=body.one_time)
     await log_activity(store, auth.user_id, "file.link_created",
                        device_id=device_id, target=body.path,
                        metadata={"expires_at": expires.isoformat()})
@@ -123,6 +125,9 @@ async def public_download(
     row = await store.get_share_link(link_id)
     if row is None:
         raise http_404("link not found")
+    if row.get("one_time") and (row.get("downloads") or 0) >= 1:
+        # single-use link — the first successful fetch already spent it
+        raise http_404("this link has already been used")
     try:
         exp = datetime.fromisoformat(row["expires_at"])
         if exp.tzinfo is None:

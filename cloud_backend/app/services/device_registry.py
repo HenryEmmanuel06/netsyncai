@@ -202,7 +202,7 @@ class DeviceStore(Protocol):
     # ── offline send queue ──────────────────────────────────────────────
     async def queue_pending_send(
         self, owner_id: str, src_device_id: str, dst_device_id: str,
-        src_path: str, name: str
+        src_path: str, name: str, dst_path: str | None = None
     ) -> dict: ...
     async def list_pending_sends(self, owner_id: str) -> list[dict]: ...
     async def pending_sends_touching(self, device_id: str) -> list[dict]:
@@ -218,7 +218,7 @@ class DeviceStore(Protocol):
     # ── public share links ──────────────────────────────────────────────
     async def create_share_link(
         self, owner_id: str, device_id: str, path: str,
-        expires_at, password_hash: str | None
+        expires_at, password_hash: str | None, one_time: bool = False
     ) -> dict: ...
     async def get_share_link(self, link_id: str) -> dict | None: ...
     async def list_share_links(self, owner_id: str) -> list[dict]: ...
@@ -1000,11 +1000,12 @@ class InMemoryDeviceStore:
     # ── offline send queue ──────────────────────────────────────────────
     async def queue_pending_send(
         self, owner_id: str, src_device_id: str, dst_device_id: str,
-        src_path: str, name: str
+        src_path: str, name: str, dst_path: str | None = None
     ) -> dict:
         if not hasattr(self, "_pending_sends"):
             self._pending_sends = {}
         row = {"id": str(uuid.uuid4()), "owner_id": owner_id,
+               "dst_path": dst_path,
                "src_device_id": src_device_id, "dst_device_id": dst_device_id,
                "src_path": src_path, "name": name, "transfer_id": None,
                "status": "queued", "error": None,
@@ -1046,13 +1047,14 @@ class InMemoryDeviceStore:
     # ── public share links ──────────────────────────────────────────────
     async def create_share_link(
         self, owner_id: str, device_id: str, path: str,
-        expires_at, password_hash: str | None
+        expires_at, password_hash: str | None, one_time: bool = False
     ) -> dict:
         if not hasattr(self, "_share_links"):
             self._share_links = {}
         row = {"id": str(uuid.uuid4()), "owner_id": owner_id,
                "device_id": device_id, "path": path,
                "password_hash": password_hash, "expires_at": expires_at,
+               "one_time": one_time,
                "downloads": 0, "created_at": time.time()}
         self._share_links[row["id"]] = row
         return row

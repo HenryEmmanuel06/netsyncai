@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends
 
 from app.api.deps import current_auth, get_device_store
 from app.api.files import _authorize, _map_errors, _owner_args
-from app.errors import http_404
+from app.errors import http_403, http_404
 from app.orchestration import dispatcher
 from app.orchestration.dispatcher import (
     CommandFailed,
@@ -33,7 +33,7 @@ from app.orchestration.dispatcher import (
 )
 from app.networking import transfers
 from app.networking.connections import manager
-from app.protocol import PERM_DOWNLOAD
+from app.protocol import PERM_DOWNLOAD, PERM_UPLOAD
 from app.schemas.files import PathRequest
 from app.security.jwt import AuthContext
 from app.services import lan_transfers
@@ -202,6 +202,22 @@ async def _receivers_for(device_id: str, auth: AuthContext, store: DeviceStore):
             "lan": lan,
             "agent_version": dev.agent_version,
         })
+
+    # colleague devices reachable through folders shared TO the caller
+    # with editor access — each shared root is a destination (sends to
+    # an offline one queue and deliver when it comes back online)
+    for s in await store.list_shares_granted(auth.user_id):
+        if not (s["permissions"] & PERM_UPLOAD):
+            continue
+        out.append({
+            "device_id": s["device_id"],
+            "name": f"{s.get('device_name') or s['label']} → "
+                    f"{_basename(s['root_path'])}",
+            "lan": False,
+            "shared": True,
+            "root_path": s["root_path"],
+            "offline": not manager.is_connected(s["device_id"]),
+        })
     return out
 
 
@@ -219,17 +235,22 @@ async def download_destinations(
 
 async def _relay_transfer(source_device: str, receiver_id: str, transfer_id: str,
                           path: str, name: str,
-                          *, owner_dst: bool = False) -> None:
+                          *, owner_dst: bool = False,
+                          dst_path: str | None = None) -> None:
     """Agent→agent through the cloud relay: the receiver waits on send_file
     while the source streams download_file with meta.dest_device set — the
     coordinator forwards every chunk straight to the receiver's socket.
     `owner_dst` marks the receive as an owner op (the requester owns the
-    receiving machine — colleague destinations keep their access gating)."""
+    receiving machine — colleague destinations keep their access gating);
+    `dst_path` routes the drop inside a colleague's shared folder instead
+    of their Downloads directory."""
     try:
         recv = asyncio.create_task(dispatcher.dispatch(
             receiver_id, "send_file",
-            _owner_args({"transfer_id": transfer_id, "path": name,
-                         "name": name, "to_downloads": True}, owner_dst),
+            _owner_args({"transfer_id": transfer_id,
+                         "path": dst_path or name,
+                         "name": name,
+                         "to_downloads": dst_path is None}, owner_dst),
             timeout=LAN_PUSH_TIMEOUT))
         send = asyncio.create_task(dispatcher.dispatch(
             source_device, "download_file",
@@ -252,6 +273,7 @@ async def _relay_transfer(source_device: str, receiver_id: str, transfer_id: str
 
 class TransferToRequest(PathRequest):
     receiver_device_id: str
+    dest_path: str | None = None    # shared-root dir on a colleague PC
 
 
 @router.post("/devices/{device_id}/transfer-to")
@@ -269,25 +291,42 @@ async def transfer_to(
     await _authorize(device_id, auth, store, body.path, PERM_DOWNLOAD)
 
     receivers = await _receivers_for(device_id, auth, store)
-    receiver = next((r for r in receivers if r["device_id"] == body.receiver_device_id), None)
+    receiver = next((r for r in receivers if r["device_id"] == body.receiver_device_id
+                     and (r.get("root_path") or "") == (body.dest_path or "")), None)
+    # fall back to any row for that device when dest_path isn't shared-rooted
+    receiver = receiver or next((r for r in receivers
+                                 if r["device_id"] == body.receiver_device_id
+                                 and not r.get("shared")), None)
     if receiver is None:
         raise http_404("receiver is not one of your devices")
 
     transfer_id = str(uuid.uuid4())
     name = _basename(body.path)
 
+    # colleague destination — the send writes INSIDE the shared folder
+    # (not Downloads) and keeps the recipient's share gating
+    shared = bool(receiver.get("shared"))
+    dst_path = None
+    if shared:
+        root = (body.dest_path or receiver["root_path"]).rstrip("/\\")
+        dst_path = f"{root}/{name}"
+        bits = await store.effective_permissions(
+            auth.user_id, receiver["device_id"], dst_path)
+        if not (bits & PERM_UPLOAD):
+            raise http_403("you don't have editor access to that folder")
+
     if receiver.get("offline"):
         # park the send — an agent-connect flush delivers it later
         row = await store.queue_pending_send(
             auth.user_id, device_id, body.receiver_device_id,
-            body.path, name)
+            body.path, name, dst_path=dst_path)
         await log_activity(store, auth.user_id, "file.send_queued",
                            device_id=device_id, target=body.path,
                            metadata={"receiver": receiver["name"]})
         return {"mode": "queued", "queue_id": row["id"], "name": name,
                 "receiver_device": receiver["name"]}
 
-    if receiver["lan"]:
+    if receiver["lan"] and not shared:
         # direct machine-to-machine — same dance as lan-download
         token = secrets.token_hex(32)
         rmeta = manager.meta(receiver["device_id"])
@@ -337,7 +376,7 @@ async def transfer_to(
     )
     asyncio.create_task(_relay_transfer(
         device_id, receiver["device_id"], transfer_id, body.path, name,
-        owner_dst=True))         # receivers are always the caller's own PC
+        owner_dst=not shared, dst_path=dst_path))
     await log_activity(store, auth.user_id, "file.relay_download",
                        device_id=device_id, target=body.path,
                        metadata={"receiver": receiver["name"]})

@@ -171,7 +171,7 @@ function FilesInner() {
   const [notice, setNotice] = useState<string | null>(null);
   const [savePicker, setSavePicker] = useState<{
     entry: RemoteFileEntry;
-    receivers: { device_id: string; name: string; lan: boolean; offline?: boolean; agent_version?: string }[];
+    receivers: { device_id: string; name: string; lan: boolean; offline?: boolean; agent_version?: string; shared?: boolean; root_path?: string }[];
   } | null>(null);
   const [searchQ, setSearchQ] = useState("");
   const [searchMode, setSearchMode] = useState(false);
@@ -567,6 +567,7 @@ function FilesInner() {
   const [linkResult, setLinkResult] = useState<string | null>(null);
   const [linkHours, setLinkHours] = useState("168");
   const [linkPwd, setLinkPwd] = useState("");
+  const [linkOnce, setLinkOnce] = useState(false);
   const [linkBusy, setLinkBusy] = useState(false);
 
   /** Mint a public link — anyone holding it can download the file
@@ -582,6 +583,7 @@ function FilesInner() {
             path: linkEntry.path ?? linkEntry.rel_path,
             expires_hours: Number(linkHours) || 168,
             password: linkPwd || undefined,
+            one_time: linkOnce,
           }),
         });
       // the password is deliberately NOT embedded in the URL — share it
@@ -716,7 +718,7 @@ function FilesInner() {
     // With no receiver PCs there's nothing to choose — browser download.
     try {
       const d = await apiFetch<{
-        receivers: { device_id: string; name: string; lan: boolean; offline?: boolean; agent_version?: string }[];
+        receivers: { device_id: string; name: string; lan: boolean; offline?: boolean; agent_version?: string; shared?: boolean; root_path?: string }[];
       }>(`/api/v1/devices/${picker.deviceId}/download-destinations`, token);
       if (d.receivers.length > 0) {
         setSavePicker({ entry: e, receivers: d.receivers });
@@ -729,7 +731,7 @@ function FilesInner() {
   /** Send the file straight to one of the user's PCs — direct LAN when the
    * machines share a network, cloud relay otherwise. Either way the bytes
    * never touch this browser. */
-  async function saveToPc(receiver: { device_id: string; name: string; lan: boolean }) {
+  async function saveToPc(receiver: { device_id: string; name: string; lan: boolean; root_path?: string }) {
     if (!picker || !token || !savePicker) return;
     const e = savePicker.entry;
     setSavePicker(null);
@@ -737,7 +739,7 @@ function FilesInner() {
       const r = await apiFetch<{ mode: string; transfer_id?: string; queue_id?: string }>(
         `/api/v1/devices/${picker.deviceId}/transfer-to`, token, {
           method: "POST",
-          body: JSON.stringify({ path: e.path ?? e.rel_path, receiver_device_id: receiver.device_id }),
+          body: JSON.stringify({ path: e.path ?? e.rel_path, receiver_device_id: receiver.device_id, dest_path: receiver.root_path ?? undefined }),
         });
       if (r.mode === "queued" && r.queue_id) {
         trackQueuedSend(r.queue_id, e, receiver.name);
@@ -943,7 +945,7 @@ function FilesInner() {
           </button>
           {!dir && (
             <button className={item} disabled={offline}
-              onClick={() => { setLinkEntry(e); setLinkResult(null); setLinkHours("168"); setLinkPwd(""); setMenu(null); }}>
+              onClick={() => { setLinkEntry(e); setLinkResult(null); setLinkHours("168"); setLinkPwd(""); setLinkOnce(false); setMenu(null); }}>
               <Link2 size={14} /> Copy link…
             </button>
           )}
@@ -1563,10 +1565,16 @@ function FilesInner() {
                 onClick={() => saveToPc(r)}>
                 <MonitorSmartphone size={17} className="shrink-0 text-[var(--color-text-dim)]" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium">{r.name} → Downloads</span>
+                  <span className="block truncate text-[13px] font-medium">
+                    {r.shared ? r.name : `${r.name} → Downloads`}
+                  </span>
                   {r.offline ? (
                     <span className="block text-[11px] font-medium text-[var(--color-warn)]">
                       Offline — queues and delivers when it comes online
+                    </span>
+                  ) : r.shared ? (
+                    <span className="block text-[11px] font-medium text-[var(--color-accent)]">
+                      Shared folder — drops inside it via cloud relay
                     </span>
                   ) : r.lan ? (
                     <span className="block text-[11px] font-medium text-[var(--color-online)]">
@@ -1742,8 +1750,13 @@ function FilesInner() {
                   ]} />
               </div>
               <input className="input mb-3 w-full text-xs" type="password"
-                placeholder="Password (optional — baked into the link)"
+                placeholder="Password (optional — share it separately)"
                 value={linkPwd} onChange={(e) => setLinkPwd(e.target.value)} />
+              <label className="mb-3 flex cursor-pointer items-center gap-2 text-xs text-[var(--color-text-dim)]">
+                <input type="checkbox" className="h-3.5 w-3.5 accent-[var(--color-primary)]"
+                  checked={linkOnce} onChange={(e) => setLinkOnce(e.target.checked)} />
+                One-time use — the link dies after the first download
+              </label>
               <button className="btn btn-primary w-full justify-center"
                 disabled={linkBusy} onClick={createLink}>
                 {linkBusy ? <Spinner size={13} /> : <><Link2 size={14} /> Create link</>}
