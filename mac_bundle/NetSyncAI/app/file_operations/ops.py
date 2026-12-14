@@ -333,9 +333,19 @@ async def op_rename_file(ctx: AgentContext, args: dict) -> dict:
     new_name = args["new_name"]
     if "/" in new_name or "\\" in new_name or new_name in (".", ".."):
         raise OpDenied("invalid new_name")
-    dst = src.with_name(new_name)
     if not src.exists():
         raise OpDenied("source does not exist")
+    if src.is_file():
+        # a rename may only change the stem — the extension is immutable:
+        # omitted → original appended; different → refused outright
+        old_ext = src.suffix
+        new_ext = Path(new_name).suffix
+        if not new_ext:
+            new_name += old_ext
+        elif new_ext.lower() != old_ext.lower():
+            raise OpDenied(
+                f"file extensions cannot be changed — keep '{old_ext}'")
+    dst = src.with_name(new_name)
     os.rename(src, dst)
     _update_index_path(ctx, src, dst)
     return {"renamed": str(dst)}

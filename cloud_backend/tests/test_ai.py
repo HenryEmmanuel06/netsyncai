@@ -316,6 +316,21 @@ def test_document_category_becomes_exts_marker():
     validate_steps(steps)
 
 
+def test_guard_rename_preserves_extension():
+    from app.api.files import _guard_rename
+    from app.orchestration.dispatcher import CommandFailed
+    import pytest
+    # different ext refused; missing appended; same passes
+    with pytest.raises(CommandFailed):
+        _guard_rename(r"C:\d\a.pdf", "b.docx")
+    assert _guard_rename(r"C:\d\a.pdf", "b") == "b.pdf"
+    assert _guard_rename(r"C:\d\a.pdf", "b.pdf") == "b.pdf"
+    assert _guard_rename(r"C:\d\a.pdf", "b.PDF") == "b.PDF"
+    # extensionless / directory paths aren't constrained here — the
+    # agent makes the final call once it knows it's a file
+    assert _guard_rename(r"C:\d\noext", "x.txt") == "x.txt"
+
+
 def test_excel_category_becomes_exts_marker():
     """'only excel files' → xls/xlsx only."""
     from app.ai.planner import resolve_mentions

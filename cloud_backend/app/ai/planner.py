@@ -105,7 +105,9 @@ Available tools and required args:
   list all X files" set ext to the type — empty query + ext returns
   every file of that type
 - download_file {path} — fetch a file
-- rename_file {path, new_name}
+- rename_file {path, new_name} — the extension is preserved:
+  new_name may not change it; leaving the suffix off is fine (it's
+  re-appended automatically)
 - move_file {src, dst} — move (cut + paste) a file/folder on ONE
   device; dst may be the target folder path — the source name is kept
 - copy_file {src, dst} — copy within ONE device; the original stays;

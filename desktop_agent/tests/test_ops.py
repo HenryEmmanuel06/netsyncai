@@ -115,6 +115,30 @@ async def test_rename_name_sanitized(rw_ctx, sample_tree):
         )
 
 
+async def test_rename_cannot_change_extension(rw_ctx, sample_tree):
+    f = sample_tree / "docs" / "report.pdf"
+    # different extension → refused, file untouched
+    with pytest.raises(OpDenied, match="extensions cannot be changed"):
+        await HANDLERS["rename_file"](
+            rw_ctx, {"path": str(f), "new_name": "report.docx"})
+    assert f.exists() and not (sample_tree / "docs" / "report.docx").exists()
+    # no extension → original appended
+    await HANDLERS["rename_file"](
+        rw_ctx, {"path": str(f), "new_name": "quarterly"})
+    assert (sample_tree / "docs" / "quarterly.pdf").exists()
+    # same extension → plain rename
+    await HANDLERS["rename_file"](
+        rw_ctx,
+        {"path": str(sample_tree / "docs" / "quarterly.pdf"),
+         "new_name": "final.pdf"})
+    assert (sample_tree / "docs" / "final.pdf").exists()
+    # directories are unconstrained
+    await HANDLERS["rename_file"](
+        rw_ctx,
+        {"path": str(sample_tree / "docs"), "new_name": "archived.stuff"})
+    assert (sample_tree / "archived.stuff").is_dir()
+
+
 async def test_delete_on_readonly_denied(ro_ctx, sample_tree):
     with pytest.raises(OpDenied):
         await HANDLERS["delete_file"](

@@ -25,6 +25,7 @@ from app.ai.planner import (
     PlanError, dedupe_steps, generate_plan, needs_confirmation,
 )
 from app.api.deps import current_auth, get_device_store
+from app.api.files import _guard_rename
 from app.errors import http_404, http_422
 from app.networking import transfers
 from app.orchestration.dispatcher import (
@@ -420,6 +421,10 @@ async def run_task(
                     # planner heal (category searches like "documents") —
                     # never sent to the agent; results are filtered here
                     args = dict(step.args)
+                    if step.tool == "rename_file":
+                        args["new_name"] = _guard_rename(
+                            args.get("path", ""), args.get("new_name", ""))
+                        entry.args = args
                     scope = (args.pop("path", None)
                              if step.tool == "search_files" else None)
                     exts = ({e.lower() for e in args.pop("_exts")}

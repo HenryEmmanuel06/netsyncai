@@ -298,6 +298,20 @@ async def search(
     return SearchResponse(query=q, results=results[:limit])
 
 
+def _guard_rename(path: str, new_name: str) -> str:
+    """Renames change the stem only — the extension is immutable.
+    Omitted → the original suffix is appended; different → CommandFailed
+    (mapped to 409 by @_map_errors, or a step error for AI tasks)."""
+    old = Path(path).suffix.lower()
+    new = Path(new_name).suffix.lower()
+    if old and not new:
+        return new_name + old
+    if old and new != old:
+        raise CommandFailed(
+            f"file extensions cannot be changed — keep '{old}'")
+    return new_name
+
+
 @router.post("/rename")
 @_map_errors
 async def rename(
@@ -307,12 +321,13 @@ async def rename(
     store: DeviceStore = Depends(get_device_store),
 ):
     await _authorize(device_id, auth, store, req.path, PERM_RENAME)
+    new_name = _guard_rename(req.path, req.new_name.strip())
     result = await dispatch(
         device_id, "rename_file",
-        {"path": req.path, "new_name": req.new_name},
+        {"path": req.path, "new_name": new_name},
     )
     await log_activity(store, auth.user_id, "file.renamed", device_id=device_id,
-                       target=req.path, metadata={"new_name": req.new_name})
+                       target=req.path, metadata={"new_name": new_name})
     return result
 
 
