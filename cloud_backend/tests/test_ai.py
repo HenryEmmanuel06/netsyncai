@@ -388,6 +388,24 @@ def test_convert_without_save_target_stays_put():
     assert len(steps) == 1
 
 
+def test_create_folder_name_should_be_phrasing():
+    """'the name should be X' appends the name to the parent path."""
+    from app.ai.planner import resolve_mentions
+    steps = [PlanStep(tool="create_folder",
+                      args={"path": r"C:\u\Downloads"})]
+    resolve_mentions(steps, [
+        {"ref": "@Downloads", "kind": "folder", "device_name": "PC",
+         "path": r"C:\u\Downloads", "access": "owner"},
+    ], "create a new folder in @Downloads the name should be new ai folder")
+    assert steps[0].args["path"].replace("/", "\\").endswith(
+        "Downloads\\new ai folder")
+
+    steps = [PlanStep(tool="create_folder",
+                      args={"path": r"C:\u\Docs"})]
+    resolve_mentions(steps, [], "make a folder in @Docs should be named reports")
+    assert steps[0].args["path"].replace("/", "\\").endswith("Docs\\reports")
+
+
 def test_excel_category_becomes_exts_marker():
     """'only excel files' → xls/xlsx only."""
     from app.ai.planner import resolve_mentions

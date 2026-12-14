@@ -494,8 +494,10 @@ def resolve_mentions(
             # stops at a location preposition ("called testing IN @X")
             # or an @mention — it never swallows the target
             name_m = re.search(
-                r"(?:called|named|call\s+it|name\s+(?:it|the\s+folder))"
-                r"\s+['\"]?(.+?)"
+                r"(?:called|named|call\s+it|name\s+(?:it|the\s+folder)|"
+                r"name\s+(?:should|shall|must)\s+be|"
+                r"should\s+be\s+(?:called|named)|name\s+(?:is|as))\s+"
+                r"['\"]?(.+?)"
                 r"(?:['\"]?\s+(?:in|on|inside|into|at|under|within)\b.*$|"
                 r"['\"]?\s*$)", prompt, re.I)
             p = s.args.get("path")
