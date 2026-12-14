@@ -215,6 +215,16 @@ class DeviceStore(Protocol):
     ) -> None: ...
     async def delete_pending_send(self, owner_id: str, send_id: str) -> bool: ...
 
+    # ── public share links ──────────────────────────────────────────────
+    async def create_share_link(
+        self, owner_id: str, device_id: str, path: str,
+        expires_at, password_hash: str | None
+    ) -> dict: ...
+    async def get_share_link(self, link_id: str) -> dict | None: ...
+    async def list_share_links(self, owner_id: str) -> list[dict]: ...
+    async def bump_share_link_downloads(self, link_id: str) -> None: ...
+    async def delete_share_link(self, owner_id: str, link_id: str) -> bool: ...
+
     # ── access requests + user blocking ───────────────────────────────────
     async def request_access(self, requester_id: str, folder_id: str, role: str) -> dict: ...
     async def list_access_requests(self, user_id: str, direction: str) -> list[dict]: ...
@@ -983,4 +993,37 @@ class InMemoryDeviceStore:
         if row is None or row["owner_id"] != owner_id:
             return False
         del self._pending_sends[send_id]
+        return True
+
+    # ── public share links ──────────────────────────────────────────────
+    async def create_share_link(
+        self, owner_id: str, device_id: str, path: str,
+        expires_at, password_hash: str | None
+    ) -> dict:
+        if not hasattr(self, "_share_links"):
+            self._share_links = {}
+        row = {"id": str(uuid.uuid4()), "owner_id": owner_id,
+               "device_id": device_id, "path": path,
+               "password_hash": password_hash, "expires_at": expires_at,
+               "downloads": 0, "created_at": time.time()}
+        self._share_links[row["id"]] = row
+        return row
+
+    async def get_share_link(self, link_id: str) -> dict | None:
+        return getattr(self, "_share_links", {}).get(link_id)
+
+    async def list_share_links(self, owner_id: str) -> list[dict]:
+        return [r for r in getattr(self, "_share_links", {}).values()
+                if r["owner_id"] == owner_id]
+
+    async def bump_share_link_downloads(self, link_id: str) -> None:
+        row = getattr(self, "_share_links", {}).get(link_id)
+        if row is not None:
+            row["downloads"] += 1
+
+    async def delete_share_link(self, owner_id: str, link_id: str) -> bool:
+        row = getattr(self, "_share_links", {}).get(link_id)
+        if row is None or row["owner_id"] != owner_id:
+            return False
+        del self._share_links[link_id]
         return True

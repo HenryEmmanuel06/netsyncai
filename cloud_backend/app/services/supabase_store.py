@@ -1258,3 +1258,56 @@ class SupabaseDeviceStore:
         )
         r.raise_for_status()
         return bool(r.json())
+
+    # ── public share links ──────────────────────────────────────────────
+    async def create_share_link(
+        self, owner_id: str, device_id: str, path: str,
+        expires_at, password_hash: str | None
+    ) -> dict:
+        r = await self._client.post(
+            "/share_links",
+            json={"owner_id": owner_id, "device_id": device_id, "path": path,
+                  "expires_at": expires_at, "password_hash": password_hash},
+        )
+        r.raise_for_status()
+        return r.json()[0]
+
+    async def get_share_link(self, link_id: str) -> dict | None:
+        r = await self._client.get(
+            "/share_links", params={"id": f"eq.{link_id}"},
+        )
+        r.raise_for_status()
+        rows = r.json()
+        return rows[0] if rows else None
+
+    async def list_share_links(self, owner_id: str) -> list[dict]:
+        r = await self._client.get(
+            "/share_links",
+            params={"owner_id": f"eq.{owner_id}",
+                    "select": "id,device_id,path,expires_at,downloads,created_at",
+                    "order": "created_at.desc"},
+        )
+        r.raise_for_status()
+        return r.json()
+
+    async def bump_share_link_downloads(self, link_id: str) -> None:
+        # PostgREST can't increment atomically without an RPC — read+write
+        # is fine at this traffic level
+        row = await self.get_share_link(link_id)
+        if row is None:
+            return
+        r = await self._client.patch(
+            "/share_links", params={"id": f"eq.{link_id}"},
+            headers={"Prefer": "return=minimal"},
+            json={"downloads": (row.get("downloads") or 0) + 1},
+        )
+        r.raise_for_status()
+
+    async def delete_share_link(self, owner_id: str, link_id: str) -> bool:
+        r = await self._client.delete(
+            "/share_links",
+            params={"id": f"eq.{link_id}", "owner_id": f"eq.{owner_id}"},
+            headers={"Prefer": "return=representation"},
+        )
+        r.raise_for_status()
+        return bool(r.json())

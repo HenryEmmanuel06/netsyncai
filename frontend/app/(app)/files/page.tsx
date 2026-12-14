@@ -7,7 +7,7 @@ import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft, Check, ChevronDown, ChevronRight, CloudOff, Download, ExternalLink, Eye, FileText, Folder,
   FolderPlus, FolderX, HardDrive, LayoutGrid, List, Monitor, MonitorSmartphone, MoreHorizontal, Pencil, Plus,
-  Minimize2, Replace, Search, Share2, Tag, Trash2, Upload, X,
+  Link2, Minimize2, Replace, Search, Share2, Tag, Trash2, Upload, X,
 } from "lucide-react";
 import { API_URL_BACKUP, activeUrl, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
@@ -563,6 +563,34 @@ function FilesInner() {
     log: "text/plain",
   };
   const [openConfirm, setOpenConfirm] = useState<RemoteFileEntry | null>(null);
+  const [linkEntry, setLinkEntry] = useState<RemoteFileEntry | null>(null);
+  const [linkResult, setLinkResult] = useState<string | null>(null);
+  const [linkHours, setLinkHours] = useState("168");
+  const [linkPwd, setLinkPwd] = useState("");
+  const [linkBusy, setLinkBusy] = useState(false);
+
+  /** Mint a public link — anyone holding it can download the file
+   * straight off the device, no NetSync account required. */
+  async function createLink() {
+    if (!picker || !linkEntry || linkBusy) return;
+    setLinkBusy(true); setError(null);
+    try {
+      const r = await apiFetch<{ id: string; expires_at: string }>(
+        `/api/v1/devices/${picker.deviceId}/share-links`, token!, {
+          method: "POST",
+          body: JSON.stringify({
+            path: linkEntry.path ?? linkEntry.rel_path,
+            expires_hours: Number(linkHours) || 168,
+            password: linkPwd || undefined,
+          }),
+        });
+      setLinkResult(
+        `${activeUrl()}/api/v1/public/share/${r.id}` +
+        (linkPwd ? `?password=${encodeURIComponent(linkPwd)}` : ""));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "couldn't create the link");
+    } finally { setLinkBusy(false); }
+  }
   interface Preview { e: RemoteFileEntry; url: string;
     kind: "image" | "video" | "audio" | "pdf" | "text"; text?: string }
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -913,6 +941,12 @@ function FilesInner() {
           <button className={item} disabled={offline} onClick={() => { share(e); setMenu(null); }}>
             <Share2 size={14} /> Share…
           </button>
+          {!dir && (
+            <button className={item} disabled={offline}
+              onClick={() => { setLinkEntry(e); setLinkResult(null); setLinkHours("168"); setLinkPwd(""); setMenu(null); }}>
+              <Link2 size={14} /> Copy link…
+            </button>
+          )}
           {!dir && convertTargets(e.name).length > 0 && (
             <button className={item} disabled={offline} onClick={() => { setConverting(e); setMenu(null); }}>
               <FileText size={14} /> Convert…
@@ -1674,6 +1708,47 @@ function FilesInner() {
               </div>
             </div>
           </div>
+        </Modal>
+      )}
+      {linkEntry && (
+        <Modal title="Share link" onClose={() => setLinkEntry(null)}>
+          <p className="mb-3 truncate text-xs text-[var(--color-text-dim)]">{linkEntry.name}</p>
+          {linkResult ? (
+            <>
+              <div className="flex gap-2">
+                <input className="input min-w-0 flex-1 text-xs" readOnly
+                  value={linkResult} onFocus={(e) => e.currentTarget.select()} />
+                <button className="btn btn-primary !px-3"
+                  onClick={() => navigator.clipboard.writeText(linkResult)}>
+                  Copy
+                </button>
+              </div>
+              <p className="mt-2 text-[11px] text-[var(--color-text-faint)]">
+                Anyone with this link can download the file — no account needed.
+                The source device must be online when they use it.
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="mb-3 flex items-center gap-3">
+                <label className="text-xs text-[var(--color-text-dim)]">Expires after</label>
+                <Dropdown className="w-32" value={linkHours}
+                  onChange={setLinkHours}
+                  options={[
+                    { value: "24", label: "1 day" },
+                    { value: "168", label: "7 days" },
+                    { value: "720", label: "30 days" },
+                  ]} />
+              </div>
+              <input className="input mb-3 w-full text-xs" type="password"
+                placeholder="Password (optional — baked into the link)"
+                value={linkPwd} onChange={(e) => setLinkPwd(e.target.value)} />
+              <button className="btn btn-primary w-full justify-center"
+                disabled={linkBusy} onClick={createLink}>
+                {linkBusy ? <Spinner size={13} /> : <><Link2 size={14} /> Create link</>}
+              </button>
+            </>
+          )}
         </Modal>
       )}
       {tagEdit && (
