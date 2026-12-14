@@ -23,7 +23,7 @@ import uuid
 from fastapi import APIRouter, Depends
 
 from app.api.deps import current_auth, get_device_store
-from app.api.files import _authorize, _map_errors
+from app.api.files import _authorize, _map_errors, _owner_args
 from app.errors import http_404
 from app.orchestration import dispatcher
 from app.orchestration.dispatcher import (
@@ -178,7 +178,12 @@ async def _receivers_for(device_id: str, auth: AuthContext, store: DeviceStore):
         if dev.id == device_id or dev.revoked_at is not None:
             continue
         if not manager.is_connected(dev.id):
-            continue  # offline — can't receive either way
+            # offline receivers are still listed — sends to them get
+            # queued and delivered when they come back online
+            out.append({"device_id": dev.id, "name": dev.name,
+                        "lan": False, "offline": True,
+                        "agent_version": dev.agent_version})
+            continue
         meta = manager.meta(dev.id)
         lan = bool(
             meta.get("lan_address") and meta.get("lan_port")
@@ -207,15 +212,18 @@ async def download_destinations(
 
 
 async def _relay_transfer(source_device: str, receiver_id: str, transfer_id: str,
-                          path: str, name: str) -> None:
+                          path: str, name: str,
+                          *, owner_dst: bool = False) -> None:
     """Agent→agent through the cloud relay: the receiver waits on send_file
     while the source streams download_file with meta.dest_device set — the
-    coordinator forwards every chunk straight to the receiver's socket."""
+    coordinator forwards every chunk straight to the receiver's socket.
+    `owner_dst` marks the receive as an owner op (the requester owns the
+    receiving machine — colleague destinations keep their access gating)."""
     try:
         recv = asyncio.create_task(dispatcher.dispatch(
             receiver_id, "send_file",
-            {"transfer_id": transfer_id, "path": name, "name": name,
-             "to_downloads": True},
+            _owner_args({"transfer_id": transfer_id, "path": name,
+                         "name": name, "to_downloads": True}, owner_dst),
             timeout=LAN_PUSH_TIMEOUT))
         send = asyncio.create_task(dispatcher.dispatch(
             source_device, "download_file",
@@ -250,16 +258,28 @@ async def transfer_to(
 ):
     """Save a remote file onto one of the user's own PCs. Direct LAN when
     both ends share a network; otherwise the cloud relays agent→agent. The
-    file lands in the receiver's Downloads folder either way."""
+    file lands in the receiver's Downloads folder either way. An offline
+    receiver queues the send — it delivers when the machine comes back."""
     await _authorize(device_id, auth, store, body.path, PERM_DOWNLOAD)
 
     receivers = await _receivers_for(device_id, auth, store)
     receiver = next((r for r in receivers if r["device_id"] == body.receiver_device_id), None)
     if receiver is None:
-        raise http_404("receiver is not one of your online devices")
+        raise http_404("receiver is not one of your devices")
 
     transfer_id = str(uuid.uuid4())
     name = _basename(body.path)
+
+    if receiver.get("offline"):
+        # park the send — an agent-connect flush delivers it later
+        row = await store.queue_pending_send(
+            auth.user_id, device_id, body.receiver_device_id,
+            body.path, name)
+        await log_activity(store, auth.user_id, "file.send_queued",
+                           device_id=device_id, target=body.path,
+                           metadata={"receiver": receiver["name"]})
+        return {"mode": "queued", "queue_id": row["id"], "name": name,
+                "receiver_device": receiver["name"]}
 
     if receiver["lan"]:
         # direct machine-to-machine — same dance as lan-download

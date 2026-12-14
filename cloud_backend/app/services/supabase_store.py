@@ -1193,3 +1193,68 @@ class SupabaseDeviceStore:
         return [{"user_id": row["blocked_id"],
                  "email": (row.get("profiles") or {}).get("email")}
                 for row in r.json()]
+
+    # ── offline send queue ──────────────────────────────────────────────
+    async def queue_pending_send(
+        self, owner_id: str, src_device_id: str, dst_device_id: str,
+        src_path: str, name: str
+    ) -> dict:
+        r = await self._client.post(
+            "/pending_sends",
+            json={"owner_id": owner_id, "src_device_id": src_device_id,
+                  "dst_device_id": dst_device_id, "src_path": src_path,
+                  "name": name},
+        )
+        r.raise_for_status()
+        return r.json()[0]
+
+    async def list_pending_sends(self, owner_id: str) -> list[dict]:
+        r = await self._client.get(
+            "/pending_sends",
+            params={"owner_id": f"eq.{owner_id}",
+                    "select": "id,src_device_id,dst_device_id,src_path,name,"
+                              "status,error,created_at,delivered_at",
+                    "order": "created_at.desc"},
+        )
+        r.raise_for_status()
+        return r.json()
+
+    async def pending_sends_touching(self, device_id: str) -> list[dict]:
+        r = await self._client.get(
+            "/pending_sends",
+            params={"status": "eq.queued",
+                    "or": f"(src_device_id.eq.{device_id},"
+                          f"dst_device_id.eq.{device_id})"},
+        )
+        r.raise_for_status()
+        return r.json()
+
+    async def set_pending_send_transfer(self, send_id: str, transfer_id: str) -> None:
+        r = await self._client.patch(
+            "/pending_sends", params={"id": f"eq.{send_id}"},
+            headers={"Prefer": "return=minimal"},
+            json={"transfer_id": transfer_id, "status": "delivering"},
+        )
+        r.raise_for_status()
+
+    async def finish_pending_send(
+        self, send_id: str, ok: bool, error: str | None = None
+    ) -> None:
+        from datetime import datetime, timezone
+        body: dict = {"status": "done" if ok else "failed", "error": error}
+        if ok:
+            body["delivered_at"] = datetime.now(timezone.utc).isoformat()
+        r = await self._client.patch(
+            "/pending_sends", params={"id": f"eq.{send_id}"},
+            headers={"Prefer": "return=minimal"}, json=body,
+        )
+        r.raise_for_status()
+
+    async def delete_pending_send(self, owner_id: str, send_id: str) -> bool:
+        r = await self._client.delete(
+            "/pending_sends",
+            params={"id": f"eq.{send_id}", "owner_id": f"eq.{owner_id}"},
+            headers={"Prefer": "return=representation"},
+        )
+        r.raise_for_status()
+        return bool(r.json())

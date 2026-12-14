@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
@@ -197,6 +198,22 @@ class DeviceStore(Protocol):
     async def admin_activity(self, limit: int = 100) -> list[dict]:
         """Recent platform activity with actor email attached."""
         ...
+
+    # ── offline send queue ──────────────────────────────────────────────
+    async def queue_pending_send(
+        self, owner_id: str, src_device_id: str, dst_device_id: str,
+        src_path: str, name: str
+    ) -> dict: ...
+    async def list_pending_sends(self, owner_id: str) -> list[dict]: ...
+    async def pending_sends_touching(self, device_id: str) -> list[dict]:
+        """Queued rows where this device is the source or the receiver —
+        called when an agent connects so the queue can drain."""
+        ...
+    async def set_pending_send_transfer(self, send_id: str, transfer_id: str) -> None: ...
+    async def finish_pending_send(
+        self, send_id: str, ok: bool, error: str | None = None
+    ) -> None: ...
+    async def delete_pending_send(self, owner_id: str, send_id: str) -> bool: ...
 
     # ── access requests + user blocking ───────────────────────────────────
     async def request_access(self, requester_id: str, folder_id: str, role: str) -> dict: ...
@@ -921,3 +938,49 @@ class InMemoryDeviceStore:
     async def list_blocked(self, blocker_id: str) -> list[dict]:
         return [{"user_id": uid, "email": None}
                 for uid in sorted(getattr(self, "_blocked", {}).get(blocker_id, set()))]
+
+    # ── offline send queue ──────────────────────────────────────────────
+    async def queue_pending_send(
+        self, owner_id: str, src_device_id: str, dst_device_id: str,
+        src_path: str, name: str
+    ) -> dict:
+        if not hasattr(self, "_pending_sends"):
+            self._pending_sends = {}
+        row = {"id": str(uuid.uuid4()), "owner_id": owner_id,
+               "src_device_id": src_device_id, "dst_device_id": dst_device_id,
+               "src_path": src_path, "name": name, "transfer_id": None,
+               "status": "queued", "error": None,
+               "created_at": time.time(), "delivered_at": None}
+        self._pending_sends[row["id"]] = row
+        return row
+
+    async def list_pending_sends(self, owner_id: str) -> list[dict]:
+        return [r for r in getattr(self, "_pending_sends", {}).values()
+                if r["owner_id"] == owner_id]
+
+    async def pending_sends_touching(self, device_id: str) -> list[dict]:
+        return [r for r in getattr(self, "_pending_sends", {}).values()
+                if r["status"] == "queued"
+                and device_id in (r["src_device_id"], r["dst_device_id"])]
+
+    async def set_pending_send_transfer(self, send_id: str, transfer_id: str) -> None:
+        row = getattr(self, "_pending_sends", {}).get(send_id)
+        if row:
+            row["transfer_id"] = transfer_id
+            row["status"] = "delivering"
+
+    async def finish_pending_send(
+        self, send_id: str, ok: bool, error: str | None = None
+    ) -> None:
+        row = getattr(self, "_pending_sends", {}).get(send_id)
+        if row:
+            row["status"] = "done" if ok else "failed"
+            row["error"] = error
+            row["delivered_at"] = time.time() if ok else None
+
+    async def delete_pending_send(self, owner_id: str, send_id: str) -> bool:
+        row = getattr(self, "_pending_sends", {}).get(send_id)
+        if row is None or row["owner_id"] != owner_id:
+            return False
+        del self._pending_sends[send_id]
+        return True

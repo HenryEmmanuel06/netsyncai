@@ -1,0 +1,168 @@
+"""Offline send queue — presence-aware delivery.
+
+A send requested while the receiver is offline waits in `pending_sends`.
+Every agent connect (ws_agent) drains the queue: a row only moves once
+BOTH the source and the destination agent are online, and the bytes then
+flow through the normal agent→agent relay (or LAN) with full progress
+tracking — the requester doesn't have to keep the page open.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+
+from app.api.deps import current_auth, get_device_store
+from app.api.files import _authorize, _map_errors, _owner_args
+from app.api.lan import _relay_transfer
+from app.errors import http_404
+from app.networking import transfers
+from app.networking.connections import manager
+from app.protocol import PERM_DOWNLOAD, PERM_UPLOAD
+from app.security.jwt import AuthContext
+from app.services import lan_transfers
+from app.services.activity import log_activity
+from app.services.device_registry import DeviceStore
+
+log = logging.getLogger("netsync.queued_sends")
+router = APIRouter(tags=["queued-sends"])
+
+
+class QueueSendRequest(BaseModel):
+    src_device_id: str
+    src_path: str
+    dst_device_id: str
+
+
+@router.post("/queued-sends")
+@_map_errors
+async def queue_send(
+    body: QueueSendRequest,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    """Park a device→device send until both ends are online. Permissions
+    are validated now; the delivery happens later without the user."""
+    await _authorize(body.src_device_id, auth, store, body.src_path, PERM_DOWNLOAD)
+    await _authorize(body.dst_device_id, auth, store, "", PERM_UPLOAD)
+    name = body.src_path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    row = await store.queue_pending_send(
+        auth.user_id, body.src_device_id, body.dst_device_id,
+        body.src_path, name)
+    await log_activity(store, auth.user_id, "file.send_queued",
+                       device_id=body.src_device_id, target=body.src_path,
+                       metadata={"receiver_device": body.dst_device_id})
+    # both already online? drain immediately — no need to wait
+    if (manager.is_connected(body.src_device_id)
+            and manager.is_connected(body.dst_device_id)):
+        asyncio.create_task(_deliver(store, row))
+    return {"id": row["id"], "status": row["status"], "name": name}
+
+
+@router.get("/queued-sends")
+@_map_errors
+async def list_sends(
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    return {"sends": await store.list_pending_sends(auth.user_id)}
+
+
+@router.get("/queued-sends/{send_id}")
+@_map_errors
+async def send_status(
+    send_id: str,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    """Queue row + live byte progress once a delivery is in flight."""
+    row = next(
+        (r for r in await store.list_pending_sends(auth.user_id)
+         if r["id"] == send_id), None)
+    if row is None:
+        raise http_404("queued send not found")
+    out = dict(row)
+    if row.get("transfer_id"):
+        s = lan_transfers.get(row["transfer_id"])
+        if s is not None:
+            out.update({"received": s["received"], "size": s["size"],
+                        "error": s["error"] or out.get("error")})
+    return out
+
+
+@router.delete("/queued-sends/{send_id}")
+@_map_errors
+async def cancel_send(
+    send_id: str,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    if not await store.delete_pending_send(auth.user_id, send_id):
+        raise http_404("queued send not found")
+    return {"cancelled": send_id}
+
+
+# ── delivery ─────────────────────────────────────────────────────────────────
+
+async def flush_pending_sends(store: DeviceStore, device_id: str) -> None:
+    """Drain the queue for a device that just connected — deliver every
+    pending send whose other endpoint is also online right now."""
+    try:
+        rows = await store.pending_sends_touching(device_id)
+    except Exception:
+        log.exception("pending_sends list failed")
+        return
+    for row in rows:
+        if (manager.is_connected(row["src_device_id"])
+                and manager.is_connected(row["dst_device_id"])):
+            asyncio.create_task(_deliver(store, row))
+
+
+async def _deliver(store: DeviceStore, row: dict) -> None:
+    """Run one queued send through the normal agent→agent relay."""
+    tid = str(uuid.uuid4())
+    try:
+        await store.set_pending_send_transfer(row["id"], tid)
+    except Exception:
+        pass
+    # the queued send was authorised by its owner — a receiver on THEIR
+    # own device counts as an owner op (read-access folders still open
+    # to the owner); a colleague-grant dst stays subject to its access
+    dst_owned = False
+    try:
+        await store.get_device(row["owner_id"], row["dst_device_id"])
+        dst_owned = True
+    except Exception:
+        pass
+    try:
+        dst = await store.get_device_by_id(row["dst_device_id"])
+        dst_name = dst.name
+    except Exception:
+        dst_name = row["dst_device_id"]
+    lan_transfers.create(
+        tid, row["owner_id"], row["src_device_id"], row["dst_device_id"],
+        dst_name, row["src_path"], row["name"], mode="relay")
+    transfers.listen(
+        tid, lambda env: lan_transfers.observe(
+            tid, env.type.value, env.payload))
+    await _relay_transfer(row["src_device_id"], row["dst_device_id"], tid,
+                          row["src_path"], row["name"], owner_dst=dst_owned)
+    s = lan_transfers.get(tid)
+    ok = s is not None and s["status"] == "done"
+    try:
+        await store.finish_pending_send(
+            row["id"], ok, None if ok else (s or {}).get("error"))
+    except Exception:
+        log.exception("finish_pending_send failed")
+    if ok:
+        try:
+            await log_activity(store, row["owner_id"], "file.send_delivered",
+                               device_id=row["src_device_id"],
+                               target=row["src_path"],
+                               metadata={"receiver_device": row["dst_device_id"]})
+        except Exception:
+            pass

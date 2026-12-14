@@ -171,7 +171,7 @@ function FilesInner() {
   const [notice, setNotice] = useState<string | null>(null);
   const [savePicker, setSavePicker] = useState<{
     entry: RemoteFileEntry;
-    receivers: { device_id: string; name: string; lan: boolean; agent_version?: string }[];
+    receivers: { device_id: string; name: string; lan: boolean; offline?: boolean; agent_version?: string }[];
   } | null>(null);
   const [searchQ, setSearchQ] = useState("");
   const [searchMode, setSearchMode] = useState(false);
@@ -688,7 +688,7 @@ function FilesInner() {
     // With no receiver PCs there's nothing to choose — browser download.
     try {
       const d = await apiFetch<{
-        receivers: { device_id: string; name: string; lan: boolean; agent_version?: string }[];
+        receivers: { device_id: string; name: string; lan: boolean; offline?: boolean; agent_version?: string }[];
       }>(`/api/v1/devices/${picker.deviceId}/download-destinations`, token);
       if (d.receivers.length > 0) {
         setSavePicker({ entry: e, receivers: d.receivers });
@@ -706,12 +706,16 @@ function FilesInner() {
     const e = savePicker.entry;
     setSavePicker(null);
     try {
-      const r = await apiFetch<{ mode: string; transfer_id: string }>(
+      const r = await apiFetch<{ mode: string; transfer_id?: string; queue_id?: string }>(
         `/api/v1/devices/${picker.deviceId}/transfer-to`, token, {
           method: "POST",
           body: JSON.stringify({ path: e.path ?? e.rel_path, receiver_device_id: receiver.device_id }),
         });
-      trackPcTransfer(r.transfer_id, e, receiver.name, r.mode === "lan");
+      if (r.mode === "queued" && r.queue_id) {
+        trackQueuedSend(r.queue_id, e, receiver.name);
+        return;
+      }
+      trackPcTransfer(r.transfer_id!, e, receiver.name, r.mode === "lan");
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "transfer failed");
     }
@@ -750,6 +754,34 @@ function FilesInner() {
       }
     }
     transfers.fail(t.id, "transfer timed out");
+  }
+
+  /** A send parked server-side until the receiver comes online — the
+   * transfer row shows "waiting" until the delivery actually moves. */
+  async function trackQueuedSend(queueId: string, e: RemoteFileEntry, receiverName: string) {
+    const t = transfers.begin(
+      e.is_dir ? `${e.name}.zip` : e.name, e.size ?? 0, "down",
+      { uncancellable: true });
+    const deadline = Date.now() + 24 * 3600_000;   // offline receivers can take a while
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 3000));
+      let s: { status: string; received?: number; size?: number; error?: string; name?: string };
+      try {
+        s = await apiFetch(`/api/v1/queued-sends/${queueId}`, token!);
+      } catch { continue; }
+      if (s.size) transfers.progress(t.id, s.received ?? 0);
+      if (s.status === "done") {
+        transfers.progress(t.id, s.size ?? e.size ?? 0);
+        transfers.finish(t.id);
+        setNotice(`${e.name} delivered to ${receiverName}'s Downloads.`);
+        return;
+      }
+      if (s.status === "failed") {
+        transfers.fail(t.id, s.error ?? "delivery failed");
+        return;
+      }
+    }
+    transfers.fail(t.id, "still queued — the receiver hasn't come online");
   }
 
   async function relayDownload(e: RemoteFileEntry) {
@@ -1493,12 +1525,16 @@ function FilesInner() {
             </button>
             {savePicker.receivers.map((r) => (
               <button key={r.device_id}
-                className="flex w-full items-center gap-3 rounded-xl border border-[var(--color-border)] p-3 text-left transition-colors hover:border-[var(--color-accent)] hover:bg-[rgba(139,92,246,0.06)]"
+                className={`flex w-full items-center gap-3 rounded-xl border border-[var(--color-border)] p-3 text-left transition-colors hover:border-[var(--color-accent)] hover:bg-[rgba(139,92,246,0.06)]${r.offline ? " opacity-80" : ""}`}
                 onClick={() => saveToPc(r)}>
                 <MonitorSmartphone size={17} className="shrink-0 text-[var(--color-text-dim)]" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-medium">{r.name} → Downloads</span>
-                  {r.lan ? (
+                  {r.offline ? (
+                    <span className="block text-[11px] font-medium text-[var(--color-warn)]">
+                      Offline — queues and delivers when it comes online
+                    </span>
+                  ) : r.lan ? (
                     <span className="block text-[11px] font-medium text-[var(--color-online)]">
                       LAN connection detected — saves internet data
                     </span>

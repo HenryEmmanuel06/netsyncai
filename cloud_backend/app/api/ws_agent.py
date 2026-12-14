@@ -142,6 +142,11 @@ async def agent_socket(
         # prune share records for roots the agent no longer shares
         asyncio.create_task(_reconcile_shares(store, device))
 
+        # deliver any sends queued while this device was offline — rows
+        # only move once BOTH endpoints are connected
+        from app.api.queued_sends import flush_pending_sends
+        asyncio.create_task(flush_pending_sends(store, device.id))
+
         # re-issue active sync sessions — agents drop watchers on disconnect
         for s in await store.get_active_syncs_for_device(device.id):
             try:

@@ -218,9 +218,13 @@ async def test_destinations_list_flags_lan(client, auth_headers):
     r = await client.get(
         f"/api/v1/devices/{target['id']}/download-destinations", headers=auth_headers)
     rows = {x["name"]: x for x in r.json()["receivers"]}
-    assert set(rows) == {"SameLAN", "OtherNet"}     # target + offline excluded
+    assert set(rows) == {"SameLAN", "OtherNet", "Offline"}   # target excluded
     assert rows["SameLAN"]["lan"] is True
     assert rows["OtherNet"]["lan"] is False
+    # offline receivers still appear â€” sends to them get queued
+    assert rows["Offline"]["offline"] is True
+    assert not rows["SameLAN"].get("offline")
+    assert not rows["OtherNet"].get("offline")
 
 
 async def test_transfer_to_relay_dispatches_both_legs(client, auth_headers, monkeypatch):
@@ -313,7 +317,7 @@ async def test_relay_progress_observed_through_coordinator(client, auth_headers,
         headers=auth_headers)
     tid = r.json()["transfer_id"]
 
-    # simulate chunks flowing through the relay — the observer counts bytes
+    # simulate chunks flowing through the relay ï¿½ the observer counts bytes
     lan_transfers.observe(tid, "transfer.begin", {"size": 1000, "name": "big.iso"})
     lan_transfers.observe(tid, "transfer.chunk", {"data": "x" * 400})
     s = await client.get(f"/api/v1/lan-transfers/{tid}", headers=auth_headers)
