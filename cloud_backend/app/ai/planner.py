@@ -163,6 +163,11 @@ Rules:
   "$prev.<field>" (or "$<stepN>.<field>") — e.g. "convert X to png and
   download it" is [convert_document {path:X,to:"png"}, download_file
   {path:"$prev.out_path"}].
+- "…convert and save to @Folder" adds a hop: same machine →
+  move_file {src:"$prev.out_path", dst:<the folder's path>}; another
+  machine → send_between {path:"$prev.out_path", dest_device:<name>,
+  dest_path:<folder path>}. Without a destination the result stays
+  beside the original — never guess an absolute path.
 - Move and copy semantics — "copy" keeps the original, "move" removes
   it. Same computer → copy_file or move_file on that device (src is the
   file's path, dst the target folder). Different computers:
@@ -317,7 +322,7 @@ async def generate_plan(
 
 PATH_ARG_TOOLS = {
     "browse_folder", "download_file", "rename_file",
-    "delete_file", "create_folder",
+    "delete_file", "create_folder", "convert_document",
 }
 
 
@@ -449,8 +454,13 @@ def resolve_mentions(
             if "src" not in s.args and f:
                 s.args["src"], used = f["path"], f
             if "dst" not in s.args and d and s.args.get("src"):
-                name = s.args["src"].replace("/", "\\").rstrip("\\").split("\\")[-1]
-                s.args["dst"] = d["path"].rstrip("\\/") + "\\" + name
+                if s.args["src"].startswith("$"):
+                    # "$prev.out_path" — the real filename only exists
+                    # at runtime; a bare folder dst lets the agent keep it
+                    s.args["dst"] = d["path"]
+                else:
+                    name = s.args["src"].replace("/", "\\").rstrip("\\").split("\\")[-1]
+                    s.args["dst"] = d["path"].rstrip("\\/") + "\\" + name
                 used = used or d
         elif s.tool == "send_between":
             if "path" not in s.args and f:
@@ -467,6 +477,15 @@ def resolve_mentions(
                     None)
                 if m:
                     s.args["dest_device"] = m["device_name"]
+        if s.tool == "convert_document" and "to" not in s.args:
+            # "convert @a.png to jpg" — the target format sits in the
+            # prompt, not the mention
+            m = re.search(
+                r"(?:to|into|as|in(?:to)?)\s+"
+                r"(pdf|docx|doc|png|jpe?g|webp|txt|html?|bmp|tiff?|"
+                r"xlsx?|csv|md)\b", prompt, re.I)
+            if m:
+                s.args["to"] = m.group(1).lower()
         if s.tool == "create_folder" and prompt:
             # "create a folder in <mention> called my tests" — the model
             # tends to reuse the mention's parent path verbatim; the new
@@ -490,6 +509,33 @@ def resolve_mentions(
             m = used or (mentions[0] if len(mentions) == 1 else None)
             if m and m.get("device_name"):
                 s.device = m["device_name"]
+
+    # "…and save it to @Folder" — a conversion always lands next to the
+    # source, so the destination needs a hop the model often forgets:
+    # same machine → move_file; another machine → send_between (editor
+    # access on that folder is enforced when it executes). With no
+    # folder mentioned the result stays beside the original.
+    if (prompt and steps and steps[-1].tool == "convert_document"
+            and folders
+            and re.search(
+                r"save(?:\s+(?:it|them|the\s+\w+))?\s+"
+                r"(?:to|in|into|on|inside|under)\s*@",
+                prompt, re.I)):
+        dest = folders[-1]
+        conv = steps[-1]
+        dest_dev = dest.get("device_name") or ""
+        if not conv.device or conv.device.lower() == dest_dev.lower():
+            steps.append(PlanStep(
+                tool="move_file", device=conv.device or dest_dev or None,
+                args={"src": "$prev.out_path", "dst": dest["path"]},
+                description=f"Save to {dest.get('ref') or dest_dev}"))
+        else:
+            steps.append(PlanStep(
+                tool="send_between", device=conv.device,
+                args={"path": "$prev.out_path",
+                      "dest_device": dest_dev,
+                      "dest_path": dest["path"]},
+                description=f"Send to {dest.get('ref') or dest_dev}"))
 
 
 def validate_steps(steps: list[PlanStep]) -> None:

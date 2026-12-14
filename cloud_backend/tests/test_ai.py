@@ -331,6 +331,63 @@ def test_guard_rename_preserves_extension():
     assert _guard_rename(r"C:\d\noext", "x.txt") == "x.txt"
 
 
+def test_convert_document_heals_path_and_to():
+    """'convert @test.png to jpg' — mention fills path, prompt fills to."""
+    from app.ai.planner import resolve_mentions, validate_steps
+    steps = [PlanStep(tool="convert_document", args={})]
+    resolve_mentions(steps, [
+        {"ref": "@test.png", "kind": "file", "device_name": "PC",
+         "path": r"C:\pic\test.png", "access": "editor"},
+    ], "convert @test.png to jpg")
+    assert steps[0].args["path"] == r"C:\pic\test.png"
+    assert steps[0].args["to"] == "jpg"
+    validate_steps(steps)
+
+
+def test_convert_save_to_appends_move_on_same_machine():
+    """'…and save to @Desktop' on the same device → move_file hop."""
+    from app.ai.planner import resolve_mentions, validate_steps
+    steps = [PlanStep(tool="convert_document",
+                      args={"path": r"C:\pic\a.png", "to": "jpg"})]
+    resolve_mentions(steps, [
+        {"ref": "@Desktop", "kind": "folder", "device_name": "PC",
+         "path": r"C:\u\Desktop", "access": "editor"},
+    ], "convert @a.png to jpg and save to @Desktop")
+    assert len(steps) == 2
+    hop = steps[1]
+    assert hop.tool == "move_file"
+    assert hop.args["src"] == "$prev.out_path"
+    assert hop.args["dst"] == r"C:\u\Desktop"
+    validate_steps(steps)
+
+
+def test_convert_save_to_other_machine_appends_send():
+    """Destination on another device → send_between hop."""
+    from app.ai.planner import resolve_mentions, validate_steps
+    steps = [PlanStep(tool="convert_document", device="PC",
+                      args={"path": r"C:\pic\a.png", "to": "jpg"})]
+    resolve_mentions(steps, [
+        {"ref": "@Videos", "kind": "folder", "device_name": "uche",
+         "path": r"D:\u\Videos", "access": "editor"},
+    ], "convert @a.png to jpg and save to @Videos")
+    assert len(steps) == 2
+    hop = steps[1]
+    assert hop.tool == "send_between"
+    assert hop.args["path"] == "$prev.out_path"
+    assert hop.args["dest_device"] == "uche"
+    assert hop.args["dest_path"] == r"D:\u\Videos"
+    validate_steps(steps)
+
+
+def test_convert_without_save_target_stays_put():
+    """No 'save to' → single convert step, unchanged."""
+    from app.ai.planner import resolve_mentions
+    steps = [PlanStep(tool="convert_document",
+                      args={"path": r"C:\pic\a.png", "to": "jpg"})]
+    resolve_mentions(steps, [], "convert @a.png to jpg")
+    assert len(steps) == 1
+
+
 def test_excel_category_becomes_exts_marker():
     """'only excel files' → xls/xlsx only."""
     from app.ai.planner import resolve_mentions
