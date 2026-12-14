@@ -563,6 +563,28 @@ function FilesInner() {
     log: "text/plain",
   };
   const [openConfirm, setOpenConfirm] = useState<RemoteFileEntry | null>(null);
+  interface Preview { e: RemoteFileEntry; url: string;
+    kind: "image" | "video" | "audio" | "pdf" | "text"; text?: string }
+  const [preview, setPreview] = useState<Preview | null>(null);
+
+  async function previewEntry(e: RemoteFileEntry) {
+    const blob = await fetchBlob(e);
+    if (!blob) return;
+    const ext = fileExt(e.name).slice(1).toLowerCase();
+    const mime = PREVIEW_MIME[ext] ?? "application/octet-stream";
+    const kind = mime.startsWith("image/") ? "image"
+      : mime.startsWith("video/") ? "video"
+      : mime.startsWith("audio/") ? "audio"
+      : mime === "application/pdf" ? "pdf" : "text";
+    const typed = new Blob([blob], { type: mime });
+    const text = kind === "text" ? await typed.text() : undefined;
+    setPreview({ e, url: URL.createObjectURL(typed), kind, text });
+  }
+
+  function closePreview() {
+    if (preview) URL.revokeObjectURL(preview.url);
+    setPreview(null);
+  }
 
   async function openEntry(e: RemoteFileEntry) {
     if (e.is_dir) return open(e);
@@ -580,25 +602,10 @@ function FilesInner() {
       }
       return;
     }
-    // colleague's file — preview in a tab when the browser can, else
-    // ask before downloading. The window must open SYNCHRONOUSLY inside
-    // the click's user-activation window — awaiting the fetch first lets
-    // it expire, so bigger files get silently popup-blocked (that's why
-    // the 33KB video worked and the 8MB one didn't).
+    // colleague's file — inline preview panel when the browser can show
+    // it, else ask before downloading
     if (PREVIEW_RE.test(e.name)) {
-      const win = window.open("", "_blank");
-      if (!win) {
-        setError("Pop-up blocked — allow pop-ups for this site to preview files.");
-        return;
-      }
-      win.document.title = e.name;
-      const blob = await fetchBlob(e);
-      if (blob) {
-        const ext = fileExt(e.name).slice(1).toLowerCase();
-        const typed = new Blob([blob],
-          { type: PREVIEW_MIME[ext] ?? "application/octet-stream" });
-        win.location.href = URL.createObjectURL(typed);
-      } else win.close();
+      await previewEntry(e);
       return;
     }
     setOpenConfirm(e);
@@ -857,6 +864,11 @@ function FilesInner() {
             <div className="mx-1 mb-1 flex items-center gap-1.5 rounded-md bg-[rgba(251,191,36,0.08)] px-2 py-1.5 text-[11px] text-[var(--color-warn)]">
               <CloudOff size={12} className="shrink-0" /> <span className="truncate">{offlineTip}</span>
             </div>
+          )}
+          {!dir && PREVIEW_RE.test(e.name) && (
+            <button className={item} disabled={offline} onClick={() => { previewEntry(e); setMenu(null); }}>
+              <Eye size={14} /> Preview
+            </button>
           )}
           {!dir && !picker?.shared && (
             <button className={item} disabled={offline} onClick={() => { openEntry(e); setMenu(null); }}>
@@ -1533,6 +1545,48 @@ function FilesInner() {
             </p>
           )}
         </Modal>
+      )}
+      {preview && (
+        <>
+          <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm" onClick={closePreview} />
+          <div className="fade-in fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-[var(--color-border)] bg-[var(--color-surface-1)] sm:w-[560px]">
+            <div className="flex items-center gap-3 border-b border-[var(--color-border)] px-4 py-3">
+              <FileIcon name={preview.e.name} size={20} />
+              <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={preview.e.name}>
+                {preview.e.name}
+              </span>
+              <button className="btn btn-ghost !px-2.5 !py-1.5 text-xs" title="Download"
+                onClick={() => download(preview.e)}>
+                <Download size={14} /> Save
+              </button>
+              <button className="btn btn-ghost !p-1.5" title="Close" onClick={closePreview}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-4">
+              {preview.kind === "image" && (
+                <img src={preview.url} alt={preview.e.name}
+                  className="max-h-full max-w-full rounded-lg object-contain" />
+              )}
+              {preview.kind === "video" && (
+                <video src={preview.url} controls autoPlay
+                  className="max-h-full w-full rounded-lg" />
+              )}
+              {preview.kind === "audio" && (
+                <audio src={preview.url} controls autoPlay className="w-full" />
+              )}
+              {preview.kind === "pdf" && (
+                <iframe src={preview.url} title={preview.e.name}
+                  className="h-full w-full rounded-lg border border-[var(--color-border)] bg-white" />
+              )}
+              {preview.kind === "text" && (
+                <pre className="w-full whitespace-pre-wrap break-words text-[12px] leading-relaxed text-[var(--color-text)]">
+                  {preview.text}
+                </pre>
+              )}
+            </div>
+          </div>
+        </>
       )}
       {openConfirm && (
         <ConfirmDialog
