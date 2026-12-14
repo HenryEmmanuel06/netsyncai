@@ -14,8 +14,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import (
-    activity, admin, ai, chats, clipboard, devices, files, folders, health,
-    lan, me, pairing, queued_sends, share_links, sharing, sync, ws_agent,
+    activity, admin, ai, automations, chats, clipboard, devices, files,
+    folders, health, lan, me, pairing, queued_sends, share_links, sharing,
+    sync, ws_agent,
 )
 from app.core.config import settings
 
@@ -38,6 +39,9 @@ async def lifespan(app: FastAPI):
     except Exception:
         logging.getLogger("netsync").warning(
             "presence reset failed", exc_info=True)
+    # background loop: run scheduled AI automations when they come due
+    from app.services import scheduler
+    scheduler.start(get_device_store())
     yield
 
 
@@ -82,4 +86,5 @@ app.include_router(chats.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(queued_sends.router, prefix="/api/v1")
 app.include_router(share_links.router, prefix="/api/v1")
+app.include_router(automations.router, prefix="/api/v1")
 app.include_router(ws_agent.router)

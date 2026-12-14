@@ -225,6 +225,23 @@ class DeviceStore(Protocol):
     async def bump_share_link_downloads(self, link_id: str) -> None: ...
     async def delete_share_link(self, owner_id: str, link_id: str) -> bool: ...
 
+    # ── scheduled AI automations ────────────────────────────────────────
+    async def create_schedule(
+        self, owner_id: str, prompt: str, plan: list[dict],
+        interval_minutes: int, next_run_at
+    ) -> dict: ...
+    async def list_schedules(self, owner_id: str) -> list[dict]: ...
+    async def due_schedules(self) -> list[dict]:
+        """Enabled rows past their next_run_at — spans ALL users (the
+        background scheduler runs them)."""
+        ...
+    async def update_schedule_after_run(
+        self, schedule_id: str, next_run_at, last_result: str
+    ) -> None: ...
+    async def set_schedule_enabled(
+        self, owner_id: str, schedule_id: str, enabled: bool) -> bool: ...
+    async def delete_schedule(self, owner_id: str, schedule_id: str) -> bool: ...
+
     # ── access requests + user blocking ───────────────────────────────────
     async def request_access(self, requester_id: str, folder_id: str, role: str) -> dict: ...
     async def list_access_requests(self, user_id: str, direction: str) -> list[dict]: ...
@@ -234,6 +251,22 @@ class DeviceStore(Protocol):
     async def block_user(self, blocker_id: str, subject_id: str) -> None: ...
     async def unblock_user(self, blocker_id: str, subject_id: str) -> None: ...
     async def list_blocked(self, blocker_id: str) -> list[dict]: ...
+
+
+def _sched_due(next_run_at, now: float) -> bool:
+    """ISO string / datetime / epoch — did the schedule come due?"""
+    if isinstance(next_run_at, str):
+        try:
+            next_run_at = datetime.fromisoformat(next_run_at)
+        except ValueError:
+            return False
+    if isinstance(next_run_at, datetime):
+        if next_run_at.tzinfo is None:
+            next_run_at = next_run_at.replace(tzinfo=timezone.utc)
+        return next_run_at.timestamp() <= now
+    if isinstance(next_run_at, (int, float)):
+        return next_run_at <= now
+    return False
 
 
 class InMemoryDeviceStore:
@@ -1026,4 +1059,52 @@ class InMemoryDeviceStore:
         if row is None or row["owner_id"] != owner_id:
             return False
         del self._share_links[link_id]
+        return True
+
+    # ── scheduled AI automations ────────────────────────────────────────
+    async def create_schedule(
+        self, owner_id: str, prompt: str, plan: list[dict],
+        interval_minutes: int, next_run_at
+    ) -> dict:
+        if not hasattr(self, "_schedules"):
+            self._schedules = {}
+        row = {"id": str(uuid.uuid4()), "owner_id": owner_id,
+               "prompt": prompt, "plan": plan,
+               "interval_minutes": interval_minutes, "enabled": True,
+               "next_run_at": next_run_at, "last_run_at": None,
+               "last_result": None, "created_at": time.time()}
+        self._schedules[row["id"]] = row
+        return row
+
+    async def list_schedules(self, owner_id: str) -> list[dict]:
+        return [r for r in getattr(self, "_schedules", {}).values()
+                if r["owner_id"] == owner_id]
+
+    async def due_schedules(self) -> list[dict]:
+        now = time.time()
+        return [r for r in getattr(self, "_schedules", {}).values()
+                if r["enabled"] and _sched_due(r["next_run_at"], now)]
+
+    async def update_schedule_after_run(
+        self, schedule_id: str, next_run_at, last_result: str
+    ) -> None:
+        row = getattr(self, "_schedules", {}).get(schedule_id)
+        if row is not None:
+            row.update({"last_run_at": time.time(),
+                        "next_run_at": next_run_at,
+                        "last_result": last_result})
+
+    async def set_schedule_enabled(
+        self, owner_id: str, schedule_id: str, enabled: bool) -> bool:
+        row = getattr(self, "_schedules", {}).get(schedule_id)
+        if row is None or row["owner_id"] != owner_id:
+            return False
+        row["enabled"] = enabled
+        return True
+
+    async def delete_schedule(self, owner_id: str, schedule_id: str) -> bool:
+        row = getattr(self, "_schedules", {}).get(schedule_id)
+        if row is None or row["owner_id"] != owner_id:
+            return False
+        del self._schedules[schedule_id]
         return True

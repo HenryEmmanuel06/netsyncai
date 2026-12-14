@@ -302,18 +302,16 @@ def _scope_to_grants(result, tool: str, roots: list[dict]):
     return result
 
 
-@router.post("/task", response_model=TaskResponse)
-async def run_task(
-    req: TaskRequest,
-    auth: AuthContext = Depends(current_auth),
-    store: DeviceStore = Depends(get_device_store),
-):
-    devices = [d for d in await store.list_devices(auth.user_id) if not d.revoked_at]
+async def _plan_context(store: DeviceStore, user_id: str):
+    """Device/grant context a plan runs under — shared between the live
+    /ai/task endpoint and scheduled automations (same user, same rules)."""
+    devices = [d for d in await store.list_devices(user_id)
+               if not d.revoked_at]
     by_name = {d.name.lower(): d.id for d in devices}
 
     # colleague computers reachable through shares granted to the caller —
     # "@uche" resolves to uche's device just like "@my-pc" resolves to mine
-    grants = await store.list_shares_granted(auth.user_id)
+    grants = await store.list_shares_granted(user_id)
     colleague_ids: set[str] = set()
     colleague_names: set[str] = set()
     colleague_details: list[str] = []
@@ -330,35 +328,18 @@ async def run_task(
         colleague_details.append(
             f"@{s['label']} on {s.get('device_name') or 'unknown'} "
             f"— your role: {role} ({s['root_path']})")
+    return devices, by_name, colleague_ids, colleague_names, colleague_details
 
-    try:
-        plan = await generate_plan(
-            req.prompt,
-            [d.name for d in devices],
-            sorted(colleague_names),
-            [m.model_dump() for m in req.mentions],
-            colleague_details,
-        )
-    except PlanError as exc:
-        raise http_422(str(exc))
 
-    # the model occasionally emits the same step twice (usually a
-    # search) — identical steps run once, or the UI shows every
-    # result duplicated
-    plan.steps = dedupe_steps(plan.steps)
-
-    destructive = needs_confirmation(plan)
-    execute = not destructive or req.confirm
-    if destructive and not req.confirm:
-        return TaskResponse(
-            summary=plan.summary, needs_confirmation=True, executed=False,
-            steps=[PlanStepOut(device=s.device, tool=s.tool, args=s.args,
-                               description=s.description) for s in plan.steps],
-        )
-
+async def _execute_steps(
+    store: DeviceStore, user_id: str, steps,
+    devices: list, by_name: dict[str, str], colleague_ids: set[str],
+) -> list[PlanStepOut]:
+    """Run every plan step against its target device — permission-checked,
+    fanned out on batch refs, stops at the first failure."""
     out: list[PlanStepOut] = []
     stop = False
-    for step in plan.steps:
+    for step in steps:
         # expand the step into concrete device targets — an unnamed
         # get_device_status ("status of my devices") runs on every owned PC
         if step.device:
@@ -410,7 +391,7 @@ async def run_task(
             # batch steps are permission-checked per hit at dispatch
             denial, roots = ((None, []) if fan is not None
                              else await _check_step_permissions(
-                                 store, auth.user_id, step,
+                                 store, user_id, step,
                                  device_id, colleague_ids))
             if denial:
                 entry.ok, entry.error = False, denial
@@ -448,7 +429,7 @@ async def run_task(
                         {**step.args, "transfer_id": tid},
                         timeout=TRANSFER_TIMEOUT))
                     entry.result = await _collect_chat_download(
-                        queue, task, tid, auth.user_id)
+                        queue, task, tid, user_id)
                 else:
                     # path on search_files is a result-scope filter — the
                     # agent searches its whole index; we trim here.
@@ -497,7 +478,7 @@ async def run_task(
                                 run_args,
                                 device_id not in colleague_ids)
                             denial2, _ = await _check_step_permissions(
-                                store, auth.user_id,
+                                store, user_id,
                                 SimpleNamespace(
                                     tool=step.tool, args=run_args),
                                 device_id, colleague_ids)
@@ -558,6 +539,45 @@ async def run_task(
             out.append(entry)
         if stop:
             break
+    return out
+
+
+@router.post("/task", response_model=TaskResponse)
+async def run_task(
+    req: TaskRequest,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    devices, by_name, colleague_ids, colleague_names, colleague_details = (
+        await _plan_context(store, auth.user_id))
+
+    try:
+        plan = await generate_plan(
+            req.prompt,
+            [d.name for d in devices],
+            sorted(colleague_names),
+            [m.model_dump() for m in req.mentions],
+            colleague_details,
+        )
+    except PlanError as exc:
+        raise http_422(str(exc))
+
+    # the model occasionally emits the same step twice (usually a
+    # search) — identical steps run once, or the UI shows every
+    # result duplicated
+    plan.steps = dedupe_steps(plan.steps)
+
+    destructive = needs_confirmation(plan)
+    execute = not destructive or req.confirm
+    if destructive and not req.confirm:
+        return TaskResponse(
+            summary=plan.summary, needs_confirmation=True, executed=False,
+            steps=[PlanStepOut(device=s.device, tool=s.tool, args=s.args,
+                               description=s.description) for s in plan.steps],
+        )
+
+    out = await _execute_steps(
+        store, auth.user_id, plan.steps, devices, by_name, colleague_ids)
 
     await log_activity(store, auth.user_id, "ai.task", target=req.prompt[:200],
                        metadata={"steps": len(out),

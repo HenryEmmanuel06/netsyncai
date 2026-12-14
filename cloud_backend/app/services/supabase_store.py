@@ -1311,3 +1311,68 @@ class SupabaseDeviceStore:
         )
         r.raise_for_status()
         return bool(r.json())
+
+    # ── scheduled AI automations ────────────────────────────────────────
+    async def create_schedule(
+        self, owner_id: str, prompt: str, plan: list[dict],
+        interval_minutes: int, next_run_at
+    ) -> dict:
+        r = await self._client.post(
+            "/schedules",
+            json={"owner_id": owner_id, "prompt": prompt, "plan": plan,
+                  "interval_minutes": interval_minutes,
+                  "next_run_at": next_run_at},
+        )
+        r.raise_for_status()
+        return r.json()[0]
+
+    async def list_schedules(self, owner_id: str) -> list[dict]:
+        r = await self._client.get(
+            "/schedules",
+            params={"owner_id": f"eq.{owner_id}",
+                    "order": "created_at.desc"},
+        )
+        r.raise_for_status()
+        return r.json()
+
+    async def due_schedules(self) -> list[dict]:
+        from datetime import datetime, timezone
+        r = await self._client.get(
+            "/schedules",
+            params={"enabled": "eq.true",
+                    "next_run_at": f"lte.{datetime.now(timezone.utc).isoformat()}"},
+        )
+        r.raise_for_status()
+        return r.json()
+
+    async def update_schedule_after_run(
+        self, schedule_id: str, next_run_at, last_result: str
+    ) -> None:
+        from datetime import datetime, timezone
+        r = await self._client.patch(
+            "/schedules", params={"id": f"eq.{schedule_id}"},
+            headers={"Prefer": "return=minimal"},
+            json={"last_run_at": datetime.now(timezone.utc).isoformat(),
+                  "next_run_at": next_run_at, "last_result": last_result},
+        )
+        r.raise_for_status()
+
+    async def set_schedule_enabled(
+        self, owner_id: str, schedule_id: str, enabled: bool) -> bool:
+        r = await self._client.patch(
+            "/schedules",
+            params={"id": f"eq.{schedule_id}", "owner_id": f"eq.{owner_id}"},
+            headers={"Prefer": "return=representation"},
+            json={"enabled": enabled},
+        )
+        r.raise_for_status()
+        return bool(r.json())
+
+    async def delete_schedule(self, owner_id: str, schedule_id: str) -> bool:
+        r = await self._client.delete(
+            "/schedules",
+            params={"id": f"eq.{schedule_id}", "owner_id": f"eq.{owner_id}"},
+            headers={"Prefer": "return=representation"},
+        )
+        r.raise_for_status()
+        return bool(r.json())

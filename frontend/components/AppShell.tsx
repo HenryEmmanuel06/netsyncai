@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, Folders, FolderSync, LayoutGrid, Monitor,
-  History, Settings, ShieldCheck, LogOut, Boxes, Search, HardDrive, Menu, Sparkles, X,
+  History, Settings, ShieldCheck, LogOut, Boxes, Search, HardDrive, Menu, Sparkles, X, Zap,
 } from "lucide-react";
 import { apiFetch, API_URL } from "@/lib/api";
 import { useAuth, type Auth } from "@/lib/useAuth";
@@ -24,6 +24,7 @@ const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
       { href: "/dashboard", label: "Dashboard", icon: LayoutGrid },
       { href: "/assistant", label: "AI Assistant", icon: Sparkles },
       { href: "/files", label: "Files", icon: Folders },
+      { href: "/automations", label: "Automations", icon: Zap },
       { href: "/sync", label: "Synchronization", icon: FolderSync, badge: "sync" },
       { href: "/transfers", label: "Transfers", icon: ArrowLeftRight },
     ],
