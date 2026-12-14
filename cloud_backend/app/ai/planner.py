@@ -42,6 +42,7 @@ TOOL_ARG_SCHEMAS: dict[str, dict[str, Any]] = {
     # results server-side, so no agent version support is needed
     "search_files": {"query": str, "ext": str, "limit": int, "path": str,
                      "_exts": list, "_ext_label": str},
+    "compress_image": {"path": str, "keep_original": bool},
     "download_file": {"path": str},
     "rename_file": {"path": str, "new_name": str},
     "move_file": {"src": str, "dst": str},
@@ -67,6 +68,7 @@ REQUIRED_ARGS: dict[str, set] = {
     "delete_file": {"path"},
     "create_folder": {"path"},
     "convert_document": {"path", "to"},
+    "compress_image": {"path"},
     "send_between": {"path", "dest_device", "dest_path"},
     "start_sync": {"session_id", "root", "peer_device_id"},
     "pause_sync": {"session_id"},
@@ -117,6 +119,9 @@ Available tools and required args:
 - convert_document {path, to} — convert a file to another format
   (pdf/docx/png/jpg/webp/txt…) right on the agent's PC; its result has
   "out_path"
+- compress_image {path, keep_original?} — shrink a png/jpg/webp/gif/
+  bmp/tiff image in place; the original is replaced unless the user
+  says to keep it (then 'name (1).ext' is written beside it)
 - send_between {path, dest_device, dest_path} — copy a file from this
   device to ANOTHER computer: step.device is the SOURCE pc,
   dest_device the target pc's name, dest_path the folder/file path on
@@ -173,6 +178,9 @@ Rules:
   dst:<the destination folder's path>}]. "$prev.results" runs the
   step once per search hit — NEVER plan a fixed number of copies and
   never scope the search to the destination folder.
+- Batch compress — "compress all images in @Folder" → [search_files
+  {query:"images", path:<the folder's path>}, compress_image
+  {path:"$prev.results"}].
 - Copy keeps the original (copy_file), move removes it (move_file),
   and cross-machine transfers use send_between — same semantics as
   manual copy/paste and cut/paste.
@@ -331,6 +339,7 @@ async def generate_plan(
 PATH_ARG_TOOLS = {
     "browse_folder", "download_file", "rename_file",
     "delete_file", "create_folder", "convert_document",
+    "compress_image",
 }
 
 # "…copy/add/save/move them to @Folder" — the folder mention is the
@@ -502,6 +511,19 @@ def resolve_mentions(
                     None)
                 if m:
                     s.args["dest_device"] = m["device_name"]
+        if s.tool == "rename_file" and "new_name" not in s.args:
+            # "rename @x.png to test 1" — the name trails the 'to'; the
+            # exec-layer extension guard re-appends the original suffix
+            m = re.search(r"\bto\s+['\"]?(.+?)['\"]?[.?!]?\s*$",
+                          prompt or "", re.I)
+            if m and m.group(1).strip() and not m.group(1).startswith("@"):
+                s.args["new_name"] = m.group(1).strip()
+        if (s.tool == "compress_image" and "keep_original" not in s.args
+                and re.search(
+                    r"keep\s+(?:the\s+)?original|don'?t\s+(?:delete|"
+                    r"replace|overwrite)|without\s+(?:delet|replac)",
+                    prompt or "", re.I)):
+            s.args["keep_original"] = True
         if s.tool == "convert_document" and "to" not in s.args:
             # "convert @a.png to jpg" — the target format sits in the
             # prompt, not the mention
@@ -588,6 +610,8 @@ def validate_steps(steps: list[PlanStep]) -> None:
                 raise PlanError(f"step {i}: '{s.tool}.{arg}' must be an int")
             if want is list and not isinstance(val, list):
                 raise PlanError(f"step {i}: '{s.tool}.{arg}' must be a list")
+            if want is bool and not isinstance(val, bool):
+                raise PlanError(f"step {i}: '{s.tool}.{arg}' must be a bool")
 
 
 def dedupe_steps(steps: list[PlanStep]) -> list[PlanStep]:

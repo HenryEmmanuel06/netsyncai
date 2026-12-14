@@ -33,7 +33,7 @@ log = logging.getLogger("netsync.ops")
 READ_OPS = {"browse_folder", "search_files", "download_file"}
 WRITE_OPS = {
     "rename_file", "move_file", "copy_file", "delete_file",
-    "create_folder", "send_file",
+    "create_folder", "send_file", "compress_image",
 }
 
 CHUNK = 64 * 1024
@@ -542,6 +542,80 @@ async def op_convert_document(ctx: AgentContext, args: dict) -> dict:
     return {"created": str(dest), "name": dest.name, "size": dest.stat().st_size}
 
 
+# ── image compression ────────────────────────────────────────────────────────
+
+async def _tinify(raw: bytes, key: str) -> bytes:
+    """TinyPNG's /shrink API — POST the file, GET the result URL. The
+    bytes go straight from this machine to tinify.com; the key rides in
+    the coordinator-supplied args (never persisted on the agent)."""
+    import httpx
+
+    async with httpx.AsyncClient(timeout=180) as c:
+        r = await c.post("https://api.tinify.com/shrink", content=raw,
+                         auth=("api", key))
+        r.raise_for_status()
+        out = await c.get(r.headers["location"])
+        out.raise_for_status()
+        return out.content
+
+
+def _pillow_shrink(src: Path) -> bytes:
+    """Always-available local squeeze — lossy quality for jpg/webp,
+    optimized re-encode for png and the rest."""
+    import io
+    from PIL import Image
+
+    ext = src.suffix.lower()
+    img = Image.open(src)
+    img.load()
+    buf = io.BytesIO()
+    if ext in (".jpg", ".jpeg"):
+        img.convert("RGB").save(buf, "JPEG", quality=75, optimize=True,
+                                progressive=True)
+    elif ext == ".webp":
+        img.save(buf, "WEBP", quality=75, method=6)
+    else:
+        img.save(buf, img.format or "PNG", optimize=True)
+    return buf.getvalue()
+
+
+async def op_compress_image(ctx: AgentContext, args: dict) -> dict:
+    """Shrink an image. TinyPNG when a key was supplied, Pillow locally
+    otherwise. Default replaces the original file in place; with
+    keep_original the compressed copy lands as 'name (1).ext' beside it."""
+    from conversion.converter import IMAGE_EXTS, unique_dest
+
+    src = ctx.check_path(args["path"], write=True)
+    if not src.is_file():
+        raise OpDenied("not a file")
+    ext = src.suffix.lower().lstrip(".")
+    if ext not in IMAGE_EXTS:
+        raise OpDenied(f".{ext} isn't a compressible image")
+    before = src.stat().st_size
+
+    data, engine = None, "tinypng"
+    if args.get("api_key"):
+        try:
+            data = await _tinify(src.read_bytes(), args["api_key"])
+        except Exception as exc:
+            log.warning("tinify failed — local fallback: %s", exc)
+    if data is None:
+        engine = "pillow"
+        try:
+            data = await asyncio.to_thread(_pillow_shrink, src)
+        except Exception as exc:
+            raise OpDenied(f"compression failed: {exc}") from exc
+    if not data or len(data) >= before:
+        raise OpDenied("already as small as it gets — nothing saved")
+
+    dest = (unique_dest(src.parent, src.stem, ext)
+            if args.get("keep_original") else src)
+    dest.write_bytes(data)
+    return {"path": str(dest), "name": dest.name, "engine": engine,
+            "before": before, "after": len(data),
+            "saved_pct": round(100.0 - 100.0 * len(data) / before, 1)}
+
+
 # ── LAN-direct transfers ─────────────────────────────────────────────────────
 
 async def op_lan_receive(ctx: AgentContext, args: dict) -> dict:
@@ -604,6 +678,7 @@ HANDLERS: dict[str, Callable[[AgentContext, dict], Awaitable[dict]]] = {
     "send_file": op_send_file,
     "sys_info": op_sys_info,
     "convert_document": op_convert_document,
+    "compress_image": op_compress_image,
     "lan_receive": op_lan_receive,
     "lan_push": op_lan_push,
 }

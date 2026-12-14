@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 
 from app.api.deps import current_auth, get_device_store
+from app.core.config import settings
 from app.errors import http_404, http_409
 from app.protocol import (
     PERM_BROWSE, PERM_CREATE_FOLDER, PERM_DELETE, PERM_DOWNLOAD,
@@ -39,6 +40,7 @@ from app.protocol import Envelope, MessageType, TransferBegin, TransferEnd
 from app.schemas.devices import DeviceResponse
 from app.schemas.files import (
     BrowseResponse,
+    CompressRequest,
     ConvertRequest,
     MkdirRequest,
     MoveCopyRequest,
@@ -328,6 +330,28 @@ async def rename(
     )
     await log_activity(store, auth.user_id, "file.renamed", device_id=device_id,
                        target=req.path, metadata={"new_name": new_name})
+    return result
+
+
+@router.post("/compress")
+@_map_errors
+async def compress(
+    device_id: str,
+    req: CompressRequest,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    # write-op — replaces (or copies) the file's bytes on the device
+    _, owned = await _authorize(
+        device_id, auth, store, req.path, PERM_UPLOAD)
+    result = await dispatch(
+        device_id, "compress_image",
+        {"path": req.path, "keep_original": req.keep_original,
+         # the account key only ever travels to the owner's own agents
+         "api_key": settings.tinify_api_key if owned else ""},
+    )
+    await log_activity(store, auth.user_id, "file.compressed",
+                       device_id=device_id, target=req.path)
     return result
 
 

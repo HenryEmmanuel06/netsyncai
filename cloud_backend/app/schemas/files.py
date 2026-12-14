@@ -15,6 +15,11 @@ class MoveCopyRequest(BaseModel):
     dst: str = Field(min_length=1)
 
 
+class CompressRequest(BaseModel):
+    path: str = Field(min_length=1)
+    keep_original: bool = False
+
+
 class MkdirRequest(BaseModel):
     path: str = Field(min_length=1)
 

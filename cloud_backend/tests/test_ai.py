@@ -442,6 +442,39 @@ def test_source_folder_still_scopes_search():
     assert steps[0].args["path"] == r"C:\u\Downloads"
 
 
+def test_rename_new_name_healed_from_prompt():
+    """'rename @test.png to test 1' — new_name comes from the prompt;
+    the exec guard re-appends the extension at dispatch."""
+    from app.ai.planner import resolve_mentions, validate_steps
+    steps = [PlanStep(tool="rename_file", args={})]
+    resolve_mentions(steps, [
+        {"ref": "@test.png", "kind": "file", "device_name": "PC",
+         "path": r"C:\pic\test.png", "access": "editor"},
+    ], "rename @test.png to test 1")
+    assert steps[0].args["path"] == r"C:\pic\test.png"
+    assert steps[0].args["new_name"] == "test 1"
+    validate_steps(steps)
+
+
+def test_compress_image_heals_and_keep_original():
+    """'compress @test.png' fills path; 'keep the original' → flag."""
+    from app.ai.planner import resolve_mentions, validate_steps
+    steps = [PlanStep(tool="compress_image", args={})]
+    resolve_mentions(steps, [
+        {"ref": "@test.png", "kind": "file", "device_name": "PC",
+         "path": r"C:\pic\test.png", "access": "editor"},
+    ], "compress @test.png")
+    assert steps[0].args["path"] == r"C:\pic\test.png"
+    assert "keep_original" not in steps[0].args
+    validate_steps(steps)
+
+    steps = [PlanStep(tool="compress_image",
+                      args={"path": r"C:\pic\test.png"})]
+    resolve_mentions(steps, [], "compress @test.png but keep the original")
+    assert steps[0].args["keep_original"] is True
+    validate_steps(steps)
+
+
 def test_excel_category_becomes_exts_marker():
     """'only excel files' → xls/xlsx only."""
     from app.ai.planner import resolve_mentions

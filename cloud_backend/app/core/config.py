@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     # AI (Phase 5)
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
+    # tiny.pictures-shrinking — optional; agents fall back to local
+    # Pillow compression when unset (ai.devs/keys → api.tinify.com/key)
+    tinify_api_key: str = ""
 
 
 settings = Settings()

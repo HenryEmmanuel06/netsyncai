@@ -7,7 +7,7 @@ import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft, Check, ChevronDown, ChevronRight, CloudOff, Download, Eye, FileText, Folder,
   FolderPlus, FolderX, HardDrive, LayoutGrid, List, Monitor, MonitorSmartphone, MoreHorizontal, Pencil, Plus,
-  Replace, Search, Share2, Tag, Trash2, Upload, X,
+  Minimize2, Replace, Search, Share2, Tag, Trash2, Upload, X,
 } from "lucide-react";
 import { API_URL_BACKUP, activeUrl, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
@@ -181,6 +181,9 @@ function FilesInner() {
   const [renaming, setRenaming] = useState<RemoteFileEntry | null>(null);
   const [renameTo, setRenameTo] = useState("");   // files: the name WITHOUT its extension
   const [converting, setConverting] = useState<RemoteFileEntry | null>(null);
+  const [compressing, setCompressing] = useState<RemoteFileEntry | null>(null);
+  const [compressBusy, setCompressBusy] = useState(false);
+  const [compressKeep, setCompressKeep] = useState(false);
   const [convertBusy, setConvertBusy] = useState<string | null>(null);
   const [shareReady, setShareReady] = useState<File | null>(null);
   const [suggest, setSuggest] = useState<RemoteFileEntry[]>([]);
@@ -546,6 +549,26 @@ function FilesInner() {
     } finally { setConvertBusy(null); }
   }
 
+  async function doCompress() {
+    if (!picker || !compressing) return;
+    const e = compressing;
+    setError(null); setNotice(null);
+    setCompressBusy(true);
+    try {
+      const r = await apiFetch<{ name: string; saved_pct?: number; engine?: string }>(
+        `/api/v1/devices/${picker.deviceId}/compress`, token!, {
+          method: "POST",
+          body: JSON.stringify({ path: e.path ?? e.rel_path, keep_original: compressKeep }),
+        });
+      setCompressing(null); setCompressKeep(false);
+      setNotice(`Compressed ${r.name}${r.saved_pct ? ` — ${r.saved_pct}% smaller` : ""}.`);
+      searchMode ? search(picker.deviceId, searchQ) : browse(picker.deviceId, path);
+    } catch (err) {
+      setCompressing(null);
+      setError(err instanceof Error ? err.message : "compression failed");
+    } finally { setCompressBusy(false); }
+  }
+
   /** Share to WhatsApp, Mail, AirDrop… via the OS share sheet. The file
    * has to be fetched first, and browsers only open the share sheet from a
    * fresh tap — so the download ends in a "ready to share" dialog whose
@@ -794,6 +817,11 @@ function FilesInner() {
               <button className={item} disabled={!canEdit} onClick={() => { startRename(e); setMenu(null); }}>
                 <Pencil size={14} /> Rename
               </button>
+              {!dir && /\.(png|jpe?g|webp|bmp|gif|tiff?)$/i.test(e.name) && (
+                <button className={item} disabled={!canEdit} onClick={() => { setCompressing(e); setCompressKeep(false); setMenu(null); }}>
+                  <Minimize2 size={14} /> Compress…
+                </button>
+              )}
               {!dir && (
                 <button className={item} disabled={!canEdit} onClick={() => { setReplacing(e); replaceRef[0]?.click(); setMenu(null); }}>
                   <Replace size={14} /> Replace
@@ -1434,6 +1462,28 @@ function FilesInner() {
               Document conversion uses LibreOffice on that computer (free from libreoffice.org).
             </p>
           )}
+        </Modal>
+      )}
+      {compressing && (
+        <Modal title="Compress image" onClose={() => !compressBusy && setCompressing(null)}
+          subtitle="TinyPNG's optimizer when available, otherwise local compression — same folder, same file."
+          footer={
+            <>
+              <button className="btn btn-ghost" disabled={compressBusy}
+                onClick={() => setCompressing(null)}>Cancel</button>
+              <button className="btn btn-primary" disabled={compressBusy} onClick={doCompress}>
+                {compressBusy ? <Spinner size={15} /> : <Minimize2 size={14} />} Compress
+              </button>
+            </>
+          }>
+          <p className="mb-3 flex items-center gap-2 truncate text-xs text-[var(--color-text-dim)]">
+            <FileIcon name={compressing.name} size={16} /> <span className="truncate">{compressing.name}</span>
+          </p>
+          <label className="flex cursor-pointer items-center gap-2 text-[13px] text-[var(--color-text-dim)]">
+            <input type="checkbox" checked={compressKeep}
+              onChange={(e) => setCompressKeep(e.target.checked)} />
+            Keep the original — write “{compressing.name.replace(/(\.[^.]+)?$/, " (1)$1")}” instead
+          </label>
         </Modal>
       )}
       {shareReady && (

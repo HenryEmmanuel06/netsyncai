@@ -189,7 +189,8 @@ TOOL_NAMES: frozenset[str] = frozenset({
     "search_files", "browse_folder", "download_file", "send_file",
     "send_between",  # backend-orchestrated: never dispatched raw to agents
     "rename_file", "move_file", "copy_file", "delete_file", "create_folder",
-    "convert_document", "start_sync", "pause_sync", "resume_sync",
+    "convert_document", "compress_image", "start_sync", "pause_sync",
+    "resume_sync",
     "stop_sync", "get_device_status", "get_transfer_status",
     "lan_push", "lan_receive",
     # device-owner folder management (never exposed to the AI planner)
@@ -205,7 +206,7 @@ OWNER_ONLY_TOOLS: frozenset[str] = frozenset({
 ToolName = Literal[
     "search_files", "browse_folder", "download_file", "send_file",
     "rename_file", "move_file", "copy_file", "delete_file", "create_folder",
-    "convert_document", "start_sync", "pause_sync", "resume_sync",
+    "convert_document", "compress_image", "start_sync", "pause_sync", "resume_sync",
     "stop_sync", "get_device_status", "get_transfer_status",
     "lan_push", "lan_receive", "list_local_dirs", "list_folders", "add_folder", "remove_folder",
     "set_folder_access", "reindex_folder",

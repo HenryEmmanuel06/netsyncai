@@ -27,6 +27,7 @@ from app.ai.planner import (
 )
 from app.api.deps import current_auth, get_device_store
 from app.api.files import _guard_rename
+from app.core.config import settings
 from app.errors import http_404, http_422
 from app.networking import transfers
 from app.orchestration.dispatcher import (
@@ -66,6 +67,7 @@ STEP_PATH_PERMS: dict[str, dict[str, int]] = {
     "copy_file": {"src": PERM_DOWNLOAD, "dst": PERM_UPLOAD},
     "delete_file": {"path": PERM_DELETE},
     "create_folder": {"path": PERM_CREATE_FOLDER},
+    "compress_image": {"path": PERM_UPLOAD},
     "convert_document": {"path": PERM_UPLOAD},   # writes the output next to the source
     "send_between": {"path": PERM_DOWNLOAD},     # source read; dest checked separately
     "start_sync": {"root": PERM_START_SYNC},
@@ -454,6 +456,12 @@ async def run_task(
                         args["new_name"] = _guard_rename(
                             args.get("path", ""), args.get("new_name", ""))
                         entry.args = args
+                    if (step.tool == "compress_image"
+                            and device_id not in colleague_ids):
+                        # the account key only ever travels to the
+                        # owner's own agents — a colleague device falls
+                        # back to the agent's local compressor
+                        args["api_key"] = settings.tinify_api_key
                     scope = (args.pop("path", None)
                              if step.tool == "search_files" else None)
                     exts = ({e.lower() for e in args.pop("_exts")}
