@@ -141,6 +141,14 @@ function TransferWidget({ transfers, onCancel, onDismiss, onClear }: {
   onDismiss: (id: number) => void;
   onClear: () => void;
 }) {
+  const active = transfers.filter((t) => t.status === "active").length;
+  // everything finished → the card folds itself away after a moment
+  useEffect(() => {
+    if (active !== 0 || transfers.length === 0) return;
+    const t = setTimeout(onClear, 5000);
+    return () => clearTimeout(t);
+  }, [active, transfers.length, onClear]);
+
   // widget shows active + the last few finished items
   const shown = [...transfers]
     .sort((a, b) => b.id - a.id)
@@ -148,7 +156,6 @@ function TransferWidget({ transfers, onCancel, onDismiss, onClear }: {
     .slice(0, 6)
     .sort((a, b) => a.id - b.id);
   if (shown.length === 0) return null;
-  const active = transfers.filter((t) => t.status === "active").length;
   return (
     <div className="fixed bottom-4 left-4 right-4 z-50 sm:left-auto sm:w-80">
       <div className="card overflow-hidden shadow-2xl">
