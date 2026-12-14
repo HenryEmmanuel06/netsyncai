@@ -581,15 +581,24 @@ function FilesInner() {
       return;
     }
     // colleague's file — preview in a tab when the browser can, else
-    // ask before downloading
+    // ask before downloading. The window must open SYNCHRONOUSLY inside
+    // the click's user-activation window — awaiting the fetch first lets
+    // it expire, so bigger files get silently popup-blocked (that's why
+    // the 33KB video worked and the 8MB one didn't).
     if (PREVIEW_RE.test(e.name)) {
+      const win = window.open("", "_blank");
+      if (!win) {
+        setError("Pop-up blocked — allow pop-ups for this site to preview files.");
+        return;
+      }
+      win.document.title = e.name;
       const blob = await fetchBlob(e);
       if (blob) {
         const ext = fileExt(e.name).slice(1).toLowerCase();
         const typed = new Blob([blob],
           { type: PREVIEW_MIME[ext] ?? "application/octet-stream" });
-        window.open(URL.createObjectURL(typed), "_blank");
-      }
+        win.location.href = URL.createObjectURL(typed);
+      } else win.close();
       return;
     }
     setOpenConfirm(e);
