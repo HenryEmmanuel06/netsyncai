@@ -369,11 +369,17 @@ function FolderManager({ device, token, onClose }: {
                   className="flex items-center gap-2 border-b border-[var(--color-border)] px-3 py-2 text-sm last:border-0">
                   <button className="flex flex-1 items-center gap-2 text-left hover:text-[var(--color-accent)]"
                     onClick={() => d.kind === "file" ? add(d.path) : loadDir(d.path)}
-                    disabled={!!d.blocked}>
+                    disabled={!!d.blocked && d.kind === "file"}
+                    title={d.kind !== "file" ? `Open ${d.path}` : d.blocked ?? undefined}>
                     <HardDrive size={14} className={d.kind === "file" ? "text-[var(--color-text-dim)]" : "text-[var(--color-warn)]"} />
-                    <span className="truncate">{d.name}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{d.name}</span>
+                      {q.trim() && (
+                        <span className="block truncate text-[10px] text-[var(--color-text-faint)]">{d.path}</span>
+                      )}
+                    </span>
                     {d.kind !== "file" &&
-                      <ChevronRight size={14} className="ml-auto text-[var(--color-text-dim)]" />}
+                      <ChevronRight size={14} className="ml-auto shrink-0 text-[var(--color-text-dim)]" />}
                   </button>
                   {d.kind !== "drive" && (
                     <button className="btn btn-ghost !px-2 !py-1 text-xs"
