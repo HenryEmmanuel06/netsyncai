@@ -620,6 +620,27 @@ async def op_compress_image(ctx: AgentContext, args: dict) -> dict:
             "saved_pct": round(100.0 - 100.0 * len(data) / before, 1)}
 
 
+# ── open on the device ───────────────────────────────────────────────────────
+
+async def op_open_file(ctx: AgentContext, args: dict) -> dict:
+    """Launch a file with the OS default app — the remote double-click.
+    Restricted to owner-issued ops (_owner_op): letting a colleague
+    launch paths on this machine would be remote code execution."""
+    if not getattr(ctx, "owner_op", False):
+        raise OpDenied("only the device owner can open files on this computer")
+    src = ctx.check_path(args["path"])
+    if not src.is_file():
+        raise OpDenied("not a file")
+    if os.name == "nt":
+        os.startfile(str(src))  # noqa: S606 — the point IS launching the file
+    else:
+        import subprocess
+        subprocess.Popen(
+            ["open" if platform.system() == "Darwin" else "xdg-open",
+             str(src)])
+    return {"opened": str(src)}
+
+
 # ── LAN-direct transfers ─────────────────────────────────────────────────────
 
 async def op_lan_receive(ctx: AgentContext, args: dict) -> dict:
@@ -683,6 +704,7 @@ HANDLERS: dict[str, Callable[[AgentContext, dict], Awaitable[dict]]] = {
     "sys_info": op_sys_info,
     "convert_document": op_convert_document,
     "compress_image": op_compress_image,
+    "open_file": op_open_file,
     "lan_receive": op_lan_receive,
     "lan_push": op_lan_push,
 }

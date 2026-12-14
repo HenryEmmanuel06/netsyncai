@@ -341,6 +341,24 @@ async def rename(
     return result
 
 
+@router.post("/open")
+@_map_errors
+async def open_file(
+    device_id: str,
+    req: PathRequest,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    """Launch a file on the device itself — owner-only: opening a path
+    on someone's machine can execute whatever it is."""
+    await _owned_device(device_id, auth, store)
+    result = await dispatch(
+        device_id, "open_file", _owner_args({"path": req.path}, True))
+    await log_activity(store, auth.user_id, "file.opened",
+                       device_id=device_id, target=req.path)
+    return result
+
+
 @router.post("/compress")
 @_map_errors
 async def compress(

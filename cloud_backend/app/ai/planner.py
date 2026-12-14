@@ -43,6 +43,7 @@ TOOL_ARG_SCHEMAS: dict[str, dict[str, Any]] = {
     "search_files": {"query": str, "ext": str, "limit": int, "path": str,
                      "_exts": list, "_ext_label": str},
     "compress_image": {"path": str, "keep_original": bool},
+    "open_file": {"path": str},
     "download_file": {"path": str},
     "rename_file": {"path": str, "new_name": str},
     "move_file": {"src": str, "dst": str},
@@ -69,6 +70,7 @@ REQUIRED_ARGS: dict[str, set] = {
     "create_folder": {"path"},
     "convert_document": {"path", "to"},
     "compress_image": {"path"},
+    "open_file": {"path"},
     "send_between": {"path", "dest_device", "dest_path"},
     "start_sync": {"session_id", "root", "peer_device_id"},
     "pause_sync": {"session_id"},
@@ -122,6 +124,8 @@ Available tools and required args:
 - compress_image {path, keep_original?} — shrink a png/jpg/webp/gif/
   bmp/tiff image in place; the original is replaced unless the user
   says to keep it (then 'name (1).ext' is written beside it)
+- open_file {path} — launch a file with the device's default app.
+  Only on the user's OWN device — never on a colleague's machine
 - send_between {path, dest_device, dest_path} — copy a file from this
   device to ANOTHER computer: step.device is the SOURCE pc,
   dest_device the target pc's name, dest_path the folder/file path on
@@ -339,7 +343,7 @@ async def generate_plan(
 PATH_ARG_TOOLS = {
     "browse_folder", "download_file", "rename_file",
     "delete_file", "create_folder", "convert_document",
-    "compress_image",
+    "compress_image", "open_file",
 }
 
 # "…copy/add/save/move them to @Folder" — the folder mention is the

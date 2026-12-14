@@ -68,6 +68,7 @@ STEP_PATH_PERMS: dict[str, dict[str, int]] = {
     "delete_file": {"path": PERM_DELETE},
     "create_folder": {"path": PERM_CREATE_FOLDER},
     "compress_image": {"path": PERM_UPLOAD},
+    "open_file": {"path": PERM_BROWSE},
     "convert_document": {"path": PERM_UPLOAD},   # writes the output next to the source
     "send_between": {"path": PERM_DOWNLOAD},     # source read; dest checked separately
     "start_sync": {"root": PERM_START_SYNC},

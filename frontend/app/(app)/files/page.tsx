@@ -5,7 +5,7 @@ import type { CSSProperties, MouseEvent as ReactMouseEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
-  ArrowLeft, Check, ChevronDown, ChevronRight, CloudOff, Download, Eye, FileText, Folder,
+  ArrowLeft, Check, ChevronDown, ChevronRight, CloudOff, Download, ExternalLink, Eye, FileText, Folder,
   FolderPlus, FolderX, HardDrive, LayoutGrid, List, Monitor, MonitorSmartphone, MoreHorizontal, Pencil, Plus,
   Minimize2, Replace, Search, Share2, Tag, Trash2, Upload, X,
 } from "lucide-react";
@@ -549,6 +549,41 @@ function FilesInner() {
     } finally { setConvertBusy(null); }
   }
 
+  const PREVIEW_RE = /\.(png|jpe?g|gif|webp|svg|bmp|pdf|mp4|webm|mov|mp3|wav|ogg|m4a|txt|md|json|csv|html?|log)$/i;
+  const [openConfirm, setOpenConfirm] = useState<RemoteFileEntry | null>(null);
+
+  async function openEntry(e: RemoteFileEntry) {
+    if (e.is_dir) return open(e);
+    if (!picker) return;
+    if (!picker.shared) {
+      // own device — open the file right on that PC's screen
+      setError(null);
+      try {
+        await apiFetch(`/api/v1/devices/${picker.deviceId}/open`, token!, {
+          method: "POST", body: JSON.stringify({ path: e.path ?? e.rel_path }),
+        });
+        setNotice(`Opening ${e.name} on ${picker.label}…`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "couldn't open the file");
+      }
+      return;
+    }
+    // colleague's file — preview in a tab when the browser can, else
+    // ask before downloading
+    if (PREVIEW_RE.test(e.name)) {
+      const blob = await fetchBlob(e);
+      if (blob) window.open(URL.createObjectURL(blob), "_blank");
+      return;
+    }
+    setOpenConfirm(e);
+  }
+
+  async function doOpenDownload() {
+    const e = openConfirm;
+    setOpenConfirm(null);
+    if (e) await download(e);
+  }
+
   async function doCompress() {
     if (!picker || !compressing) return;
     const e = compressing;
@@ -796,6 +831,11 @@ function FilesInner() {
             <div className="mx-1 mb-1 flex items-center gap-1.5 rounded-md bg-[rgba(251,191,36,0.08)] px-2 py-1.5 text-[11px] text-[var(--color-warn)]">
               <CloudOff size={12} className="shrink-0" /> <span className="truncate">{offlineTip}</span>
             </div>
+          )}
+          {!dir && !picker?.shared && (
+            <button className={item} disabled={offline} onClick={() => { openEntry(e); setMenu(null); }}>
+              <ExternalLink size={14} /> Open on {picker?.label}
+            </button>
           )}
           <button className={item} disabled={offline} onClick={() => { download(e); setMenu(null); }}>
             <Download size={14} /> {dir ? "Download as ZIP" : "Download"}
@@ -1195,7 +1235,7 @@ function FilesInner() {
                     </button>
                   </div>
                   <button className="flex w-full flex-col items-center px-3 pb-3.5 pt-5"
-                    onClick={() => dir ? open(e) : download(e)}>
+                    onClick={() => dir ? open(e) : openEntry(e)}>
                     <div className="flex h-[60px] items-center transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:scale-[1.04]">
                       {dir ? <FolderArt size={64} /> : <FileIcon name={e.name} size={48} />}
                     </div>
@@ -1235,7 +1275,7 @@ function FilesInner() {
                     active ? "bg-[var(--color-surface-2)]" : ""}`}>
                     <td className="px-3 py-2.5 sm:px-4">
                       <button className="flex w-full min-w-0 items-center gap-3 text-left"
-                        onClick={() => dir ? open(e) : download(e)} title={e.name}>
+                        onClick={() => dir ? open(e) : openEntry(e)} title={e.name}>
                         <span className="shrink-0"><FileIcon name={e.name} isDir={dir} /></span>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-medium text-[var(--color-text)]">{e.name}</span>
@@ -1467,6 +1507,15 @@ function FilesInner() {
             </p>
           )}
         </Modal>
+      )}
+      {openConfirm && (
+        <ConfirmDialog
+          title={`Open ${openConfirm.name}?`}
+          body="This file lives on another computer — it must be downloaded to this device before it can open."
+          confirmLabel="Download & open"
+          onConfirm={doOpenDownload}
+          onCancel={() => setOpenConfirm(null)}
+        />
       )}
       {compressing && (
         <Modal title="Compress image" onClose={() => !compressBusy && setCompressing(null)}
