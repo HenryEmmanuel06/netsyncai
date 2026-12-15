@@ -246,7 +246,8 @@ class DeviceStore(Protocol):
     async def record_transfer(
         self, transfer_id: str, owner_id: str, name: str, *,
         src_device_id: str | None = None, dst_device_id: str | None = None,
-        dst_name: str | None = None, mode: str = "relay", status: str = "active"
+        dst_name: str | None = None, mode: str = "relay", status: str = "active",
+        dst_owner_id: str | None = None, src_name: str | None = None
     ) -> dict: ...
     async def update_transfer(
         self, transfer_id: str, *, status: str | None = None,
@@ -255,6 +256,12 @@ class DeviceStore(Protocol):
     ) -> None: ...
     async def list_transfer_history(
         self, owner_id: str, limit: int = 100) -> list[dict]: ...
+    async def fail_stale_transfers(
+        self, older_than_s: float, exclude: set[str]) -> int:
+        """Transfers whose live session died (backend restart, dropped
+        relay) sit in 'starting' forever — mark them failed. Skips ids
+        still live in the in-memory tracker."""
+        ...
     async def clear_transfer_history(self, owner_id: str) -> int: ...
 
     # ── access requests + user blocking ───────────────────────────────────
@@ -1134,13 +1141,15 @@ class InMemoryDeviceStore:
     async def record_transfer(
         self, transfer_id: str, owner_id: str, name: str, *,
         src_device_id: str | None = None, dst_device_id: str | None = None,
-        dst_name: str | None = None, mode: str = "relay", status: str = "active"
+        dst_name: str | None = None, mode: str = "relay", status: str = "active",
+        dst_owner_id: str | None = None, src_name: str | None = None
     ) -> dict:
         if not hasattr(self, "_xfer_hist"):
             self._xfer_hist = {}
         row = {"id": transfer_id, "owner_id": owner_id, "name": name,
                "src_device_id": src_device_id, "dst_device_id": dst_device_id,
-               "dst_name": dst_name, "mode": mode, "status": status,
+               "dst_name": dst_name, "dst_owner_id": dst_owner_id,
+               "src_name": src_name, "mode": mode, "status": status,
                "size": 0, "received": 0, "error": None,
                "created_at": time.time(), "updated_at": time.time()}
         self._xfer_hist[transfer_id] = row
@@ -1162,10 +1171,23 @@ class InMemoryDeviceStore:
 
     async def list_transfer_history(
         self, owner_id: str, limit: int = 100) -> list[dict]:
+        # sender's rows AND rows where this user received the file
         rows = [r for r in getattr(self, "_xfer_hist", {}).values()
-                if r["owner_id"] == owner_id]
+                if r["owner_id"] == owner_id or r.get("dst_owner_id") == owner_id]
         rows.sort(key=lambda r: r["created_at"], reverse=True)
         return rows[:limit]
+
+    async def fail_stale_transfers(
+        self, older_than_s: float, exclude: set[str]) -> int:
+        n, now = 0, time.time()
+        for r in getattr(self, "_xfer_hist", {}).values():
+            if (r["status"] in ("starting", "active")
+                    and r["id"] not in exclude
+                    and now - r["created_at"] > older_than_s):
+                r["status"], r["error"], r["updated_at"] = (
+                    "failed", "interrupted — connection lost", now)
+                n += 1
+        return n
 
     async def clear_transfer_history(self, owner_id: str) -> int:
         doomed = [k for k, r in getattr(self, "_xfer_hist", {}).items()

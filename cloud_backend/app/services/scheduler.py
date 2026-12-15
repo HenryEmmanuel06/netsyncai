@@ -27,12 +27,26 @@ def start(store: DeviceStore) -> None:
 
 
 async def _loop(store: DeviceStore) -> None:
+    sweeps = 0
     while True:
         await asyncio.sleep(SWEEP_SECONDS)
         try:
             await run_due(store)
         except Exception:
             log.exception("scheduler pass failed")
+        # every ~10min: fail transfer rows whose live session is gone —
+        # a restart leaves them showing "ongoing" forever
+        sweeps += 1
+        if sweeps >= 20:
+            sweeps = 0
+            try:
+                from app.services import lan_transfers
+                n = await store.fail_stale_transfers(
+                    900, lan_transfers.live_ids())
+                if n:
+                    log.info("marked %d interrupted transfers as failed", n)
+            except Exception:
+                log.exception("stale-transfer reconcile failed")
 
 
 async def run_due(store: DeviceStore) -> int:

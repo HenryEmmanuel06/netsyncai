@@ -59,16 +59,28 @@ export function ClipboardFab() {
 
   const loadItems = useCallback(async (bg = false) => {
     if (!token) return;
-    if (!bg) setItems(null);   // silent on background polls — no flash
     try {
       const r = await apiFetch<{ items: Clip[]; access?: string }>(
         `/api/v1/clipboard${ownerQs}`, token);
       setItems(r.items);
       if (r.access) setAccess(r.access);
     } catch {
-      if (!bg) setItems([]);
+      // a failed reload keeps what we already had — showing nothing
+      // looked like the clipboard emptied itself
+      if (items === null) setItems([]);
     }
-  }, [token, ownerQs]);
+  }, [token, ownerQs]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // coming back to a tab that sat idle — refetch instead of trusting
+  // whatever state was painted before the token expired
+  useEffect(() => {
+    if (!open) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") loadItems(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [open, loadItems]);
 
   const loadShares = useCallback(async () => {
     if (!token) return;

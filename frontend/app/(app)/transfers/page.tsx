@@ -39,11 +39,12 @@ interface HistoryRow {
   id: string; name: string; mode: string; status: string;
   size: number; received: number; error?: string;
   src_device_id?: string; dst_device_id?: string; dst_name?: string;
+  src_name?: string; dst_owner_id?: string;
   created_at?: string; queue_id?: string;
 }
 
 export default function TransfersPage() {
-  const { token } = useAuth();
+  const { token, userId } = useAuth();
   const { transfers, cancel, dismiss, clearFinished } = useTransfers();
   const [tab, setTab] = useState("ongoing");
   const [syncRows, setSyncRows] = useState<SyncRow[]>([]);
@@ -158,7 +159,8 @@ export default function TransfersPage() {
             onCancel={() => cancel(t.id)} onDismiss={() => dismiss(t.id)} />)}
           {shownSync.map((r) => <SyncTransferRow key={r.key} r={r} />)}
           {histRows.map((h) => <HistoryRowView key={h.id} h={h}
-            srcName={devNames.get(h.src_device_id ?? "") ?? "a PC"}
+            srcName={h.src_name ?? devNames.get(h.src_device_id ?? "") ?? "a PC"}
+            incoming={!!h.dst_owner_id && h.dst_owner_id === userId}
             token={token} />)}
         </div>
       )}
@@ -260,14 +262,15 @@ function Row({ t, onCancel, onDismiss }: { t: Transfer; onCancel: () => void; on
   );
 }
 
-function HistoryRowView({ h, srcName, token }: {
-  h: HistoryRow; srcName: string; token: string | null;
+function HistoryRowView({ h, srcName, incoming, token }: {
+  h: HistoryRow; srcName: string; incoming?: boolean; token: string | null;
 }) {
   const waiting = h.status === "waiting";
   const active = h.status === "active" || h.status === "starting" || h.status === "delivering";
   const done = h.status === "done";
   const pct = h.size > 0 ? Math.min(100, Math.round((h.received / h.size) * 100)) : null;
   const Icon = done ? Check : waiting ? Clock
+    : incoming ? ArrowDownToLine
     : h.mode === "browser-up" ? ArrowUpToLine : ArrowDownToLine;
   const when = h.created_at
     ? new Date(h.created_at).toLocaleString([], {
@@ -287,6 +290,7 @@ function HistoryRowView({ h, srcName, token }: {
         <div className="flex flex-wrap items-center gap-2">
           <FileIcon name={h.name} size={14} />
           <span className="truncate text-sm font-medium">{h.name}</span>
+          {incoming && <span className="badge badge-green">incoming</span>}
           {h.mode === "lan" && <span className="badge badge-purple">PC-to-PC</span>}
           {h.mode === "relay" && <span className="badge badge-gray">cloud relay</span>}
           {h.mode === "browser-down" && <span className="badge badge-gray">download</span>}

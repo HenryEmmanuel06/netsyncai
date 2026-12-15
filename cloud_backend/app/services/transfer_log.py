@@ -21,6 +21,11 @@ async def watch_and_record(store: DeviceStore, transfer_id: str) -> None:
         for _ in range(1200):                    # ~1h ceiling, matches LAN_PUSH_TIMEOUT
             s = lan_transfers.get(transfer_id)
             if s is None:
+                # the in-memory session vanished (TTL purge / restart
+                # boundary) — don't leave the row in "starting" forever
+                await store.update_transfer(
+                    transfer_id, status="failed",
+                    error="transfer was interrupted")
                 return
             if s["status"] in ("done", "failed"):
                 await store.update_transfer(

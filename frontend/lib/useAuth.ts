@@ -37,11 +37,29 @@ export function useAuth(): Auth {
       setReady(true);
     });
     const { data: sub } = sb.auth.onAuthStateChange((_e, s) => {
-      if (!s) router.replace("/login");
+      if (!s) { router.replace("/login"); return; }
+      // TOKEN_REFRESHED / SIGNED_IN both land here — the stored token
+      // MUST be updated or every API call dies silently ~1h in
+      setToken(s.access_token);
+      setEmail(s.user.email ?? null);
+      setUserId(s.user.id);
+      setReady(true);
     });
+    // auto-refresh timers throttle in hidden tabs — poke the session
+    // back to life when the user returns
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        sb.auth.getSession().then(({ data }) => {
+          const s = data.session;
+          if (mounted && s) setToken(s.access_token);
+        });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       mounted = false;
       sub.subscription.unsubscribe();
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [router]);
 

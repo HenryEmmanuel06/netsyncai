@@ -32,7 +32,14 @@ async def lifespan(app: FastAPI):
     # connections died, so clear any presence the last process left behind
     from app.api.deps import get_device_store
     try:
-        n = await get_device_store().reset_presence()
+        store = get_device_store()
+        # every in-memory session died with the last process — any row
+        # still "starting" was interrupted; mark it so it stops showing
+        # as an ongoing transfer
+        failed = await store.fail_stale_transfers(0, set())
+        if failed:
+            log.info("marked %d interrupted transfers as failed", failed)
+        n = await store.reset_presence()
         if n:
             logging.getLogger("netsync").info(
                 "reset %d stale online device(s) on startup", n)

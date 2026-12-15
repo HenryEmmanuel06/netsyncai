@@ -208,9 +208,14 @@ async def _deliver(store: DeviceStore, row: dict) -> None:
         pass
     try:
         dst = await store.get_device_by_id(row["dst_device_id"])
-        dst_name = dst.name
+        dst_name, dst_owner_id = dst.name, dst.owner_id
     except Exception:
-        dst_name = row["dst_device_id"]
+        dst_name, dst_owner_id = row["dst_device_id"], None
+    try:
+        src_name = (
+            await store.get_device_by_id(row["src_device_id"])).name
+    except Exception:
+        src_name = None
     # same-office endpoints — upgrade the parked send to a direct LAN
     # transfer instead of hairpinning the bytes through the cloud
     smeta = manager.meta(row["src_device_id"])
@@ -236,8 +241,9 @@ async def _deliver(store: DeviceStore, row: dict) -> None:
     try:
         await store.record_transfer(
             tid, row["owner_id"], row["name"],
-            src_device_id=row["src_device_id"],
+            src_device_id=row["src_device_id"], src_name=src_name,
             dst_device_id=row["dst_device_id"], dst_name=dst_name,
+            dst_owner_id=dst_owner_id,
             mode="lan" if use_lan else "relay", status="starting")
         asyncio.create_task(transfer_log.watch_and_record(store, tid))
     except Exception:

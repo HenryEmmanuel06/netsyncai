@@ -69,6 +69,13 @@ def get(transfer_id: str) -> dict | None:
     return _sessions.get(transfer_id)
 
 
+def live_ids() -> set[str]:
+    """Ids this process is still tracking — the stale-history reconciler
+    must not mark these as failed."""
+    _purge()
+    return set(_sessions)
+
+
 def progress(payload: dict) -> None:
     """lan.progress envelope from the receiving agent."""
     s = _sessions.get(str(payload.get("transfer_id", "")))

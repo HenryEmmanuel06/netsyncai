@@ -1388,13 +1388,15 @@ class SupabaseDeviceStore:
     async def record_transfer(
         self, transfer_id: str, owner_id: str, name: str, *,
         src_device_id: str | None = None, dst_device_id: str | None = None,
-        dst_name: str | None = None, mode: str = "relay", status: str = "active"
+        dst_name: str | None = None, mode: str = "relay", status: str = "active",
+        dst_owner_id: str | None = None, src_name: str | None = None
     ) -> dict:
         r = await self._client.post(
             "/transfer_history",
             json={"id": transfer_id, "owner_id": owner_id, "name": name,
                   "src_device_id": src_device_id,
                   "dst_device_id": dst_device_id, "dst_name": dst_name,
+                  "dst_owner_id": dst_owner_id, "src_name": src_name,
                   "mode": mode, "status": status},
         )
         r.raise_for_status()
@@ -1420,13 +1422,39 @@ class SupabaseDeviceStore:
 
     async def list_transfer_history(
         self, owner_id: str, limit: int = 100) -> list[dict]:
+        # sends I initiated AND transfers where my devices received
         r = await self._client.get(
             "/transfer_history",
-            params={"owner_id": f"eq.{owner_id}",
+            params={"or": f"(owner_id.eq.{owner_id},dst_owner_id.eq.{owner_id})",
                     "order": "created_at.desc", "limit": str(limit)},
         )
         r.raise_for_status()
         return r.json()
+
+    async def fail_stale_transfers(
+        self, older_than_s: float, exclude: set[str]) -> int:
+        """Starting/active rows with no live session — the process that
+        tracked them died (deploy/restart) and left them hanging."""
+        from datetime import datetime, timedelta, timezone
+        cutoff = (datetime.now(timezone.utc)
+                  - timedelta(seconds=older_than_s)).isoformat()
+        r = await self._client.get(
+            "/transfer_history",
+            params={"status": "in.(starting,active)",
+                    "created_at": f"lt.{cutoff}", "select": "id"},
+        )
+        r.raise_for_status()
+        stale = [row["id"] for row in r.json() if row["id"] not in exclude]
+        if not stale:
+            return 0
+        r = await self._client.patch(
+            "/transfer_history",
+            params={"id": f"in.({','.join(stale)})"},
+            json={"status": "failed", "error": "interrupted — connection lost",
+                  "updated_at": datetime.now(timezone.utc).isoformat()},
+        )
+        r.raise_for_status()
+        return len(stale)
 
     async def clear_transfer_history(self, owner_id: str) -> int:
         r = await self._client.delete(

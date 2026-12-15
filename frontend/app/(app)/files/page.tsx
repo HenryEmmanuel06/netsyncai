@@ -189,6 +189,8 @@ function FilesInner() {
   const [newTag, setNewTag] = useState("");
   const [renaming, setRenaming] = useState<RemoteFileEntry | null>(null);
   const [renameTo, setRenameTo] = useState("");   // files: the name WITHOUT its extension
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
   const [converting, setConverting] = useState<RemoteFileEntry | null>(null);
   const [compressing, setCompressing] = useState<RemoteFileEntry | null>(null);
   const [compressBusy, setCompressBusy] = useState(false);
@@ -433,14 +435,23 @@ function FilesInner() {
   }
 
   async function doRename() {
-    if (!picker || !renaming || !renameTo.trim()) return;
+    if (!picker || !renaming || !renameTo.trim() || renameBusy) return;
     const e = renaming;
-    await filesFetch(`/api/v1/devices/${picker.deviceId}/rename`, token!, {
-      method: "POST",
-      body: JSON.stringify({ path: e.path ?? e.rel_path, new_name: renameTarget(e, renameTo) }),
-    });
-    setRenaming(null);
-    searchMode ? search(picker.deviceId, searchQ) : browse(picker.deviceId, path);
+    setRenameBusy(true); setRenameError(null);
+    try {
+      await filesFetch(`/api/v1/devices/${picker.deviceId}/rename`, token!, {
+        method: "POST",
+        body: JSON.stringify({ path: e.path ?? e.rel_path, new_name: renameTarget(e, renameTo) }),
+      });
+      setRenaming(null);
+      searchMode ? search(picker.deviceId, searchQ) : browse(picker.deviceId, path);
+    } catch (err) {
+      // stay open with the reason — a silent throw left the dialog up
+      // looking 'stuck' while every retry just 409'd again
+      setRenameError(err instanceof Error ? err.message : "rename failed");
+    } finally {
+      setRenameBusy(false);
+    }
   }
 
   async function doDelete() {
@@ -1940,13 +1951,13 @@ function FilesInner() {
         </Modal>
       )}
       {renaming && (
-        <Modal title="Rename" onClose={() => setRenaming(null)}>
+        <Modal title="Rename" onClose={() => { setRenaming(null); setRenameError(null); }}>
           <p className="mb-3 truncate text-xs text-[var(--color-text-dim)]">{renaming.name}</p>
           <div className="flex gap-2">
             <label className="input flex min-w-0 flex-1 cursor-text items-center gap-1">
               <input className="min-w-0 flex-1 bg-transparent outline-none" autoFocus value={renameTo}
                 onFocus={(e) => e.currentTarget.select()}
-                onChange={(e) => setRenameTo(e.target.value)}
+                onChange={(e) => { setRenameTo(e.target.value); setRenameError(null); }}
                 onKeyDown={(e) => e.key === "Enter" && doRename()} />
               {!renaming.is_dir && fileExt(renaming.name) && (
                 // the extension is kept automatically — shown, not editable
@@ -1955,8 +1966,14 @@ function FilesInner() {
                 </span>
               )}
             </label>
-            <button className="btn btn-primary" onClick={doRename} disabled={!renameTo.trim()}>Rename</button>
+            <button className="btn btn-primary" onClick={doRename}
+              disabled={!renameTo.trim() || renameBusy}>
+              {renameBusy ? <Spinner size={14} /> : null} Rename
+            </button>
           </div>
+          {renameError && (
+            <p className="mt-2.5 text-xs text-[var(--color-danger)]">{renameError}</p>
+          )}
         </Modal>
       )}
       {mkdirOpen && (

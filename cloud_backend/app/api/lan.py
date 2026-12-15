@@ -124,12 +124,19 @@ async def lan_download(
     except (CommandFailed, CommandTimeout, DeviceOffline):
         return relay
 
+    src_name = None
+    try:
+        src_name = (await store.get_device(auth.user_id, device_id)).name
+    except Exception:
+        pass
     lan_transfers.create(
         transfer_id, auth.user_id, device_id, rdev.id, rdev.name, body.path, name,
     )
     await store.record_transfer(
         transfer_id, auth.user_id, name, src_device_id=device_id,
-        dst_device_id=rdev.id, dst_name=rdev.name, mode="lan",
+        src_name=src_name,
+        dst_device_id=rdev.id, dst_name=rdev.name,
+        dst_owner_id=rdev.owner_id, mode="lan",
         status="starting")
     asyncio.create_task(transfer_log.watch_and_record(store, transfer_id))
     asyncio.create_task(_push_then_finish(device_id, {
@@ -310,6 +317,19 @@ async def transfer_to(
     transfer_id = str(uuid.uuid4())
     name = _basename(body.path)
 
+    # history metadata — the receiver's account sees the incoming row too
+    src_name = None
+    dst_owner_id = None
+    try:
+        src_name = (await store.get_device(auth.user_id, device_id)).name
+    except Exception:
+        pass
+    try:
+        dst_owner_id = (
+            await store.get_device_by_id(receiver["device_id"])).owner_id
+    except Exception:
+        pass
+
     # colleague destination — the send writes INSIDE the shared folder
     # (not Downloads) and keeps the recipient's share gating
     shared = bool(receiver.get("shared"))
@@ -351,7 +371,9 @@ async def transfer_to(
             )
             await store.record_transfer(
                 transfer_id, auth.user_id, name, src_device_id=device_id,
+                src_name=src_name,
                 dst_device_id=receiver["device_id"], dst_name=receiver["name"],
+                dst_owner_id=dst_owner_id,
                 mode="lan", status="starting")
             asyncio.create_task(transfer_log.watch_and_record(store, transfer_id))
             asyncio.create_task(_push_then_finish(device_id, {
@@ -374,7 +396,9 @@ async def transfer_to(
     )
     await store.record_transfer(
         transfer_id, auth.user_id, name, src_device_id=device_id,
+        src_name=src_name,
         dst_device_id=receiver["device_id"], dst_name=receiver["name"],
+        dst_owner_id=dst_owner_id,
         mode="relay", status="starting")
     asyncio.create_task(transfer_log.watch_and_record(store, transfer_id))
     transfers.listen(
