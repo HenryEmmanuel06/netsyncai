@@ -140,6 +140,34 @@ def _under(path: str, root: str) -> bool:
     return p == r or p.startswith(r + "\\")
 
 
+async def _list_access(store: DeviceStore, user_id: str, device_id: str,
+                       scope: str | None, colleague_ids: set[str]) -> dict:
+    """People + roles on the caller's shared folders — server-side data,
+    no agent round-trip. Grants belong to the owner, so on a colleague's
+    device the honest answer is 'only the owner can see this'."""
+    if device_id in colleague_ids:
+        return {"people": [],
+                "note": "only the folder's owner can see who has access"}
+    people = []
+    for s in await store.list_shares_owned(user_id):
+        if device_id and s.get("device_id") not in (None, device_id):
+            continue
+        # a @folder mention scopes the listing; sub-paths and parents
+        # both match the share that covers them
+        if scope and not (_under(scope, s["root_path"])
+                          or _under(s["root_path"], scope)):
+            continue
+        for g in await store.list_grants(s["id"]):
+            bits = g.get("permissions_granted") or 0
+            people.append({
+                "email": (g.get("subject_email")
+                          or g.get("subject_user_id") or "?"),
+                "role": ("manager" if bits & PERM_START_SYNC else
+                         "editor" if bits & PERM_UPLOAD else "viewer"),
+                "folder": s.get("label") or s["root_path"]})
+    return {"people": people}
+
+
 async def _check_step_permissions(
     store: DeviceStore, user_id: str, step, device_id: str,
     colleague_ids: set[str],
@@ -430,6 +458,10 @@ async def _execute_steps(
                         timeout=TRANSFER_TIMEOUT))
                     entry.result = await _collect_chat_download(
                         queue, task, tid, user_id)
+                elif step.tool == "list_access":
+                    entry.result = await _list_access(
+                        store, user_id, device_id,
+                        step.args.get("path"), colleague_ids)
                 else:
                     # path on search_files is a result-scope filter — the
                     # agent searches its whole index; we trim here.
@@ -501,8 +533,32 @@ async def _execute_steps(
                                            else "no files matched — "
                                                 "nothing to do")
                     else:
-                        entry.result = await dispatch(
-                            device_id, step.tool, args, timeout=60)
+                        if (step.tool == "search_files" and exts
+                                and "ext" not in args):
+                            # category search ("videos") — a bare query=""
+                            # only returns the first 50 names alphabetically,
+                            # burying every hit past the limit. Ask the
+                            # agent per extension instead and merge.
+                            merged, seen = [], set()
+                            for e in sorted(exts):
+                                try:
+                                    r = await dispatch(
+                                        device_id, "search_files",
+                                        {**args, "ext": e.lstrip(".")},
+                                        timeout=60)
+                                except (DeviceOffline, CommandTimeout,
+                                        CommandFailed):
+                                    continue
+                                for hit in r.get("results", []):
+                                    p = (hit.get("path")
+                                         or hit.get("rel_path"))
+                                    if p and p not in seen:
+                                        seen.add(p)
+                                        merged.append(hit)
+                            entry.result = {"results": merged}
+                        else:
+                            entry.result = await dispatch(
+                                device_id, step.tool, args, timeout=60)
                     entry.result = _scope_to_grants(
                         entry.result, step.tool, roots)
                     if scope and isinstance(entry.result, dict):

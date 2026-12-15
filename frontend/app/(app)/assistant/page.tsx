@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bot, Check, CheckSquare, Download, Folder, FolderSearch, FolderSync, History, Monitor, Pencil, Plus, Search, Send, SendHorizontal, ShieldAlert, Square, Trash2, X } from "lucide-react";
+import { Bot, Check, CheckSquare, Download, Folder, FolderSearch, FolderSync, History, Monitor, Pencil, Plus, Search, Send, SendHorizontal, ShieldAlert, Square, Trash2, UserRound, X } from "lucide-react";
 import { apiFetch, API_URL } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
 import { formatBytes } from "@/lib/format";
@@ -998,6 +998,8 @@ export default function AssistantPage() {
                     drives?: { drive: string; total: number; free: number }[];
                     transfers?: { name?: string; done?: boolean }[];
                     sync_sessions?: Record<string, { paused?: boolean }>;
+                    people?: { email?: string; role?: string; folder?: string }[];
+                    note?: string;
                   } | null;
                   // "send @f to @uche @Videos" → the destination it wrote to
                   const outcome = res && (
@@ -1082,6 +1084,23 @@ export default function AssistantPage() {
                             <div key={k} className="flex items-center gap-2 px-2.5 py-1">
                               <Folder size={13} className="text-[var(--color-accent)]" />
                               <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-text)]">{r.label || r.path}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {/* list_access — who can see a shared folder + their role */}
+                      {s.ok && res?.people && (
+                        <div className="mt-1.5 space-y-px overflow-hidden rounded-lg border border-[var(--color-border)] bg-[rgba(0,0,0,0.22)] py-1">
+                          {res.people.length === 0 ? (
+                            <div className="px-2.5 py-1.5 text-[11px] text-[var(--color-text-dim)]">
+                              {res.note ?? "nobody yet — this folder isn't shared with anyone"}
+                            </div>
+                          ) : res.people.map((p, k) => (
+                            <div key={k} className="flex items-center gap-2 px-2.5 py-1">
+                              <UserRound size={13} className="shrink-0 text-[var(--color-accent)]" />
+                              <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-text)]">{p.email}</span>
+                              <span className="badge badge-purple capitalize">{p.role}</span>
+                              <span className="hidden max-w-[40%] truncate text-[10.5px] text-[var(--color-text-faint)] sm:inline">{p.folder}</span>
                             </div>
                           ))}
                         </div>

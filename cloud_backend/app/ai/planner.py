@@ -42,6 +42,7 @@ TOOL_ARG_SCHEMAS: dict[str, dict[str, Any]] = {
     # results server-side, so no agent version support is needed
     "search_files": {"query": str, "ext": str, "limit": int, "path": str,
                      "_exts": list, "_ext_label": str},
+    "list_access": {"path": str},
     "compress_image": {"path": str, "keep_original": bool},
     "open_file": {"path": str},
     "download_file": {"path": str},
@@ -136,6 +137,10 @@ Available tools and required args:
 - get_device_status {} — platform, disk space and agent version on a
   device. "status of my devices" (plural) → one step per owned device,
   never just the first
+- list_access {path?} — who can see a shared folder, and each person's
+  role (viewer/editor/manager). "who has access to @Downloads",
+  "list people I share with" → this tool; omit path to cover every
+  folder the user shares. Only the folder's OWNER sees this.
 
 Rules:
 - "device" is the target device NAME and nothing else — just the name
@@ -343,7 +348,7 @@ async def generate_plan(
 PATH_ARG_TOOLS = {
     "browse_folder", "download_file", "rename_file",
     "delete_file", "create_folder", "convert_document",
-    "compress_image", "open_file",
+    "compress_image", "open_file", "list_access",
 }
 
 # "…copy/add/save/move them to @Folder" — the folder mention is the
@@ -463,9 +468,20 @@ def resolve_mentions(
             if "ext" not in s.args and "_exts" not in s.args:
                 base = (s.args["query"] or "").strip().lower()
                 if base:
-                    cat = base if base in _TYPE_FILTERS else (
-                        base[:-1] if base.endswith("s")
-                        and base[:-1] in _TYPE_FILTERS else None)
+                    words = base.split()
+                    # "videos" and "video files" both mean the video
+                    # type listing — a tail word of file/files makes
+                    # the leading word the category
+                    head = (words[0] if len(words) > 1
+                            and words[1:] in (["file"], ["files"])
+                            else "")
+                    cands = [
+                        base,
+                        base[:-1] if base.endswith("s") else "",
+                        head,
+                        head[:-1] if head.endswith("s") else ""]
+                    cat = next((c for c in cands
+                                if c in _TYPE_FILTERS), None)
                     if cat:
                         s.args["_exts"], s.args["_ext_label"] = (
                             _TYPE_FILTERS[cat], cat)
