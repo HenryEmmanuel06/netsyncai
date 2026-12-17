@@ -13,10 +13,11 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from app.api.deps import current_auth, get_device_store
-from app.errors import http_404, http_409
+from app.errors import http_404, http_409, http_422
 from app.networking.connections import manager
 from app.protocol import Envelope, MessageType
 from app.security.jwt import AuthContext
+from app.services import browser_events
 from app.services.device_registry import DeviceNotFound, DeviceStore
 
 log = logging.getLogger("netsync.screenshare")
@@ -67,6 +68,8 @@ async def offer_screen(
         viewer_id,
         body.viewer if "@" in body.viewer else None,
         auth.user_id, dev.id, dev.name, kind="offer")
+    browser_events.notify(viewer_id, "screen.request",
+                          {"session_id": sess["id"]})
     return {"session": sess}
 
 
@@ -94,6 +97,8 @@ async def request_screen(
                      "viewer_email": sess.get("viewer_email") or auth.email,
                      "device_name": dev.name},
         ).model_dump_json())
+    browser_events.notify(dev.owner_id, "screen.request",
+                          {"session_id": sess["id"]})
     return {"session": sess}
 
 
@@ -142,6 +147,12 @@ async def respond(
             payload={"session_id": sess["id"], "kind": "watching",
                      "viewer_email": sess.get("viewer_email")},
         ).model_dump_json())
+    # the other party hears the answer instantly — no waiting on the poll
+    if sess:
+        browser_events.notify(
+            sess["viewer_id"] if auth.user_id == sess["owner_id"]
+            else sess["owner_id"],
+            "screen.session", {"session_id": session_id})
     return {"session": sess}
 
 
@@ -164,4 +175,7 @@ async def end_session(
         payload={"session_id": session_id, "kind": "stopped",
                  "viewer_email": s.get("viewer_email")},
     ).model_dump_json())
+    browser_events.notify(
+        s["viewer_id"] if by_owner else s["owner_id"],
+        "screen.session", {"session_id": session_id})
     return {"ended": session_id}

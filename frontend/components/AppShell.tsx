@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, Eye, Folders, FolderSync, LayoutGrid, Monitor,
   History, Settings, ShieldCheck, LogOut, Boxes, Search, HardDrive, Menu, Sparkles, X, Zap,
@@ -184,31 +184,71 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (!auth.token) return;
-    let alive = true;
+  const refreshAll = useCallback(async () => {
     const token = auth.token;
-    const load = async () => {
-      const [d, sh, syncReq, accessReq, scr] = await Promise.all([
-        apiFetch<Device[]>("/api/v1/devices", token).catch(() => null),
-        apiFetch<{ granted: SharedFolder[] }>("/api/v1/sharing", token).catch(() => null),
-        apiFetch<{ requests: unknown[] }>("/api/v1/sync/requests", token).catch(() => null),
-        apiFetch<{ incoming: { status: string }[] }>("/api/v1/sharing/requests", token).catch(() => null),
-        apiFetch<{ sessions: typeof scrSess }>("/api/v1/screen-sessions", token).catch(() => null),
-      ]);
-      if (!alive) return;
-      if (scr) setScrSess(scr.sessions);
-      if (d) setDevices(d.filter((x) => !x.revoked_at));
-      if (sh) setShared(sh.granted ?? []);
-      setCounts({
-        sync: syncReq?.requests.length ?? 0,
-        access: (accessReq?.incoming ?? []).filter((r) => r.status === "pending").length,
-      });
-    };
-    load();
-    const t = setInterval(load, 15000);
-    return () => { alive = false; clearInterval(t); };
+    if (!token) return;
+    const [d, sh, syncReq, accessReq, scr] = await Promise.all([
+      apiFetch<Device[]>("/api/v1/devices", token).catch(() => null),
+      apiFetch<{ granted: SharedFolder[] }>("/api/v1/sharing", token).catch(() => null),
+      apiFetch<{ requests: unknown[] }>("/api/v1/sync/requests", token).catch(() => null),
+      apiFetch<{ incoming: { status: string }[] }>("/api/v1/sharing/requests", token).catch(() => null),
+      apiFetch<{ sessions: typeof scrSess }>("/api/v1/screen-sessions", token).catch(() => null),
+    ]);
+    if (scr) setScrSess(scr.sessions);
+    if (d) setDevices(d.filter((x) => !x.revoked_at));
+    if (sh) setShared(sh.granted ?? []);
+    setCounts({
+      sync: syncReq?.requests.length ?? 0,
+      access: (accessReq?.incoming ?? []).filter((r) => r.status === "pending").length,
+    });
   }, [auth.token]);
+
+  useEffect(() => {
+    refreshAll();
+    const t = setInterval(refreshAll, 15000);
+    return () => clearInterval(t);
+  }, [refreshAll]);
+
+  // server-sent events — a screen request/offer/session change pops the
+  // consent modal the instant it lands instead of waiting for the poll
+  useEffect(() => {
+    const token = auth.token;
+    if (!token) return;
+    let dead = false;
+    const run = async () => {
+      while (!dead) {
+        try {
+          const res = await fetch(`${API_URL}/api/v1/events`, {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+          });
+          if (!res.ok || !res.body) throw new Error("no stream");
+          const reader = res.body.getReader();
+          const dec = new TextDecoder();
+          let buf = "";
+          while (!dead) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, { stream: true });
+            const chunks = buf.split("\n\n");
+            buf = chunks.pop() ?? "";
+            for (const c of chunks) {
+              const line = c.split("\n").find((l) => l.startsWith("data:"));
+              if (!line) continue;
+              try {
+                const ev = JSON.parse(line.slice(5).trim());
+                if (typeof ev?.type === "string" && ev.type.startsWith("screen."))
+                  refreshAll();
+              } catch { /* malformed event */ }
+            }
+          }
+        } catch { /* stream down — reconnect below */ }
+        if (!dead) await new Promise((r) => setTimeout(r, 5000));
+      }
+    };
+    void run();
+    return () => { dead = true; };
+  }, [auth.token, refreshAll]);
 
   // screen-share consent — requests aimed at my devices, offers aimed at
   // me, and sessions where someone is currently watching my screens
