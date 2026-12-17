@@ -2,8 +2,8 @@
    API calls and agent traffic always go to the network; only static
    assets (icons, fonts, built pages) are cached for fast loads. */
 
-const CACHE = "netsync-v1";
-const PRECACHE = ["/", "/icons/icon-192.png", "/icons/icon-512.png"];
+const CACHE = "netsync-v2";
+const PRECACHE = ["/", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-512-maskable.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)));
