@@ -135,6 +135,10 @@ export function ScreenViewer({ device, token, onClose, sessionId, onSessionEnd }
         Viewing only — the other computer isn't controlled. Frames stop
         flowing when the screen doesn't change, so an idle desktop costs
         almost nothing. Close this window to end the stream.
+        <span className="mt-1 block">
+          Watching this very computer? The infinite mirror is normal — the
+          capture includes this viewer itself. Minimize the tab to peek cleanly.
+        </span>
       </p>
     </Modal>
   );
