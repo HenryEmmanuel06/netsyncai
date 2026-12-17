@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { MonitorOff, MonitorPlay, Pause, PictureInPicture2, Play, X } from "lucide-react";
+import { Camera, MonitorOff, MonitorPlay, Pause, PictureInPicture2, Play, Square, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { ConfirmDialog, Dropdown, Modal, Spinner } from "@/components/ui";
 import type { Device } from "@/types";
@@ -66,7 +66,19 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   /** docked mini-window (Chrome's document Picture-in-Picture) — keeps the
    *  screen visible while the viewer browses other tabs */
   const [docked, setDocked] = useState(false);
+  /** client-side recording — the frames arriving anyway get drawn to a
+   *  canvas; captureStream + MediaRecorder turns it into a .webm, so a
+   *  recording costs literally zero extra bandwidth */
+  const [recording, setRecording] = useState(false);
+  const [recSec, setRecSec] = useState(0);
   const hashRef = useRef("");
+  const recRef = useRef<{
+    ctx: CanvasRenderingContext2D;
+    canvas: HTMLCanvasElement;
+    recorder: MediaRecorder;
+    chunks: Blob[];
+    tick?: ReturnType<typeof setInterval>;
+  } | null>(null);
   const pipWinRef = useRef<Window | null>(null);
   const pipImgRef = useRef<HTMLImageElement | null>(null);
   const pipSupported = typeof window !== "undefined"
@@ -92,6 +104,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
           const src = `data:image/jpeg;base64,${r.jpeg}`;
           setFrame(src);
           if (pipImgRef.current) pipImgRef.current.src = src;
+          drawFrame(src);            // recording canvas follows the stream
         }
         setErr(null);
       } catch (e) {
@@ -124,8 +137,73 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  /* ── local capture: snapshot + record (frames we already have) ─────── */
+
+  function snap() {
+    if (!frame) return;
+    const a = document.createElement("a");
+    a.href = frame;
+    a.download = `${device.name}-screen-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.jpg`;
+    a.click();
+  }
+
+  function drawFrame(src: string) {
+    const r = recRef.current;
+    if (!r) return;
+    const img = new Image();
+    img.onload = () => r.ctx.drawImage(img, 0, 0);
+    img.src = src;
+  }
+
+  function startRec() {
+    if (!frame) return;
+    const probe = new Image();
+    probe.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = probe.naturalWidth;
+      canvas.height = probe.naturalHeight;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(probe, 0, 0);
+      const stream = canvas.captureStream(15);
+      const recorder = new MediaRecorder(stream, {
+        mimeType: "video/webm;codecs=vp9",
+        videoBitsPerSecond: 2_500_000,
+      });
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: "video/webm" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${device.name}-screen-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.webm`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      };
+      recorder.start(400);
+      recRef.current = { ctx, canvas, recorder, chunks };
+      setRecording(true);
+      setRecSec(0);
+      recRef.current.tick = setInterval(() => setRecSec((s) => s + 1), 1000);
+    };
+    probe.src = frame;
+  }
+
+  function stopRec() {
+    const r = recRef.current;
+    recRef.current = null;
+    setRecording(false);
+    if (!r) return;
+    if (r.tick) clearInterval(r.tick);
+    if (r.recorder.state !== "inactive") r.recorder.stop();
+    r.canvas.captureStream(0);   // drop the stream reference
+  }
+
+  /* ─────────────────────────────────────────────────────────────────── */
+
   /** just leave — the session keeps living; only "End session" kills it */
   function close() {
+    stopRec();
     pipWinRef.current?.close();
     pipWinRef.current = null;
     pipImgRef.current = null;
@@ -225,6 +303,28 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                     className={docked ? "text-[var(--color-accent)]" : ""} />
                 </button>
               )}
+              <button className="icon-btn" disabled={!frame}
+                title="Save a screenshot of this frame"
+                onClick={snap}>
+                <Camera size={15} />
+              </button>
+              <button
+                className={`icon-btn ${recording ? "!border-[rgba(248,113,113,0.6)] !bg-[rgba(248,113,113,0.15)]" : ""}`}
+                disabled={!frame}
+                title={recording ? "Stop recording — saves a .webm"
+                        : "Record this screen to a .webm (local — no extra bandwidth)"}
+                onClick={() => (recording ? stopRec() : startRec())}>
+                {recording ? (
+                  <span className="flex items-center gap-1.5">
+                    <Square size={11} className="fill-[var(--color-danger)] text-[var(--color-danger)]" />
+                    <span className="text-[11px] tabular-nums text-[var(--color-danger)]">
+                      {Math.floor(recSec / 60)}:{String(recSec % 60).padStart(2, "0")}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="h-2.5 w-2.5 rounded-full bg-[var(--color-danger)]" />
+                )}
+              </button>
             </>
           )}
           {sessionId && !ended && (
@@ -351,8 +451,18 @@ export function WatchWaiter({ req, token, onActive, onDone }: {
     : status === "denied" ? "denied" : status === "expired" ? "expired"
     : "error";
 
+  // closing the wait cancels the pending request — otherwise the other
+  // side could still allow it and the clicker has no way back in
+  function dismiss() {
+    if (status === "pending" && req.sessionId) {
+      apiFetch(`/api/v1/screen-sessions/${req.sessionId}`, token,
+               { method: "DELETE" }).catch(() => {});
+    }
+    onDone();
+  }
+
   return (
-    <Modal title="Ask for screen" onClose={onDone}>
+    <Modal title="Ask for screen" onClose={dismiss}>
       <div className="py-5 text-center">
         {show === "waiting" && (
           <>
@@ -371,7 +481,7 @@ export function WatchWaiter({ req, token, onActive, onDone }: {
             <p className="mt-1.5 text-xs text-[var(--color-text-dim)]">
               Ask them in person, or try again later.
             </p>
-            <button className="btn btn-primary mt-4" onClick={onDone}>OK</button>
+            <button className="btn btn-primary mt-4" onClick={dismiss}>OK</button>
           </>
         )}
         {(show === "expired" || show === "error") && (
@@ -380,7 +490,7 @@ export function WatchWaiter({ req, token, onActive, onDone }: {
             <p className="mt-3 text-sm font-medium">
               {req.error || "The request expired — try asking again"}
             </p>
-            <button className="btn btn-primary mt-4" onClick={onDone}>OK</button>
+            <button className="btn btn-primary mt-4" onClick={dismiss}>OK</button>
           </>
         )}
       </div>
