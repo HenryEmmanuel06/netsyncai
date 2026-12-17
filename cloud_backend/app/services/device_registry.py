@@ -264,6 +264,22 @@ class DeviceStore(Protocol):
         ...
     async def clear_transfer_history(self, owner_id: str) -> int: ...
 
+    # ── screen-share consent sessions ────────────────────────────────────
+    async def request_screen_session(
+        self, viewer_id: str, viewer_email: str | None,
+        owner_id: str, device_id: str, device_name: str) -> dict: ...
+    async def get_screen_session(self, session_id: str) -> dict | None: ...
+    async def list_screen_sessions(self, user_id: str) -> list[dict]: ...
+    async def respond_screen_session(
+        self, owner_id: str, session_id: str, approve: bool,
+        ttl_s: float) -> bool: ...
+    async def end_screen_session(
+        self, session_id: str, by_owner: bool) -> bool: ...
+    async def active_screen_session(
+        self, viewer_id: str, device_id: str,
+        session_id: str | None = None) -> dict | None: ...
+    async def expire_screen_sessions(self, pending_ttl: float = 300) -> int: ...
+
     # ── access requests + user blocking ───────────────────────────────────
     async def request_access(self, requester_id: str, folder_id: str, role: str) -> dict: ...
     async def list_access_requests(self, user_id: str, direction: str) -> list[dict]: ...
@@ -1186,6 +1202,82 @@ class InMemoryDeviceStore:
                     and now - r["created_at"] > older_than_s):
                 r["status"], r["error"], r["updated_at"] = (
                     "failed", "interrupted — connection lost", now)
+                n += 1
+        return n
+
+    # ── screen-share consent sessions ────────────────────────────────────
+
+    def _scr(self) -> dict:
+        if not hasattr(self, "_screen_sessions"):
+            self._screen_sessions = {}
+        return self._screen_sessions
+
+    async def request_screen_session(
+        self, viewer_id: str, viewer_email: str | None,
+        owner_id: str, device_id: str, device_name: str) -> dict:
+        for s in self._scr().values():
+            if (s["viewer_id"] == viewer_id and s["device_id"] == device_id
+                    and s["status"] == "pending"):
+                return s   # dedupe — a second click rejoins the same request
+        row = {"id": str(uuid.uuid4()), "viewer_id": viewer_id,
+               "viewer_email": viewer_email, "owner_id": owner_id,
+               "device_id": device_id, "device_name": device_name,
+               "status": "pending", "created_at": time.time(),
+               "responded_at": None, "expires_at": None, "ended_at": None}
+        self._scr()[row["id"]] = row
+        return row
+
+    async def get_screen_session(self, session_id: str) -> dict | None:
+        return self._scr().get(session_id)
+
+    async def list_screen_sessions(self, user_id: str) -> list[dict]:
+        return [s for s in self._scr().values()
+                if (s["viewer_id"] == user_id or s["owner_id"] == user_id)
+                and s["status"] in ("pending", "active")]
+
+    async def respond_screen_session(
+        self, owner_id: str, session_id: str, approve: bool,
+        ttl_s: float) -> bool:
+        s = self._scr().get(session_id)
+        if not s or s["owner_id"] != owner_id or s["status"] != "pending":
+            return False
+        s["responded_at"] = time.time()
+        if approve:
+            s["status"] = "active"
+            s["expires_at"] = time.time() + ttl_s
+        else:
+            s["status"] = "denied"
+        return True
+
+    async def end_screen_session(self, session_id: str, by_owner: bool) -> bool:
+        s = self._scr().get(session_id)
+        if not s or s["status"] not in ("pending", "active"):
+            return False
+        s["status"] = "revoked" if by_owner else "ended"
+        s["ended_at"] = time.time()
+        return True
+
+    async def active_screen_session(
+        self, viewer_id: str, device_id: str,
+        session_id: str | None = None) -> dict | None:
+        now = time.time()
+        for s in self._scr().values():
+            if (s["viewer_id"] == viewer_id and s["device_id"] == device_id
+                    and s["status"] == "active"
+                    and (session_id is None or s["id"] == session_id)
+                    and (s["expires_at"] is None or s["expires_at"] > now)):
+                return s
+        return None
+
+    async def expire_screen_sessions(self, pending_ttl: float = 300) -> int:
+        n, now = 0, time.time()
+        for s in self._scr().values():
+            if s["status"] == "pending" and now - s["created_at"] > pending_ttl:
+                s["status"], s["ended_at"] = "expired", now
+                n += 1
+            elif (s["status"] == "active" and s["expires_at"]
+                  and s["expires_at"] <= now):
+                s["status"], s["ended_at"] = "expired", now
                 n += 1
         return n
 

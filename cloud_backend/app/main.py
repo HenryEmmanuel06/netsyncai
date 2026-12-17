@@ -15,8 +15,8 @@ from fastapi.responses import JSONResponse
 
 from app.api import (
     activity, admin, ai, automations, chats, clipboard, devices, files,
-    folders, health, lan, me, pairing, queued_sends, share_links, sharing,
-    sync, ws_agent,
+    folders, health, lan, me, pairing, queued_sends, screenshare, share_links,
+    sharing, sync, ws_agent,
 )
 from app.core.config import settings
 
@@ -93,5 +93,6 @@ app.include_router(chats.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(queued_sends.router, prefix="/api/v1")
 app.include_router(share_links.router, prefix="/api/v1")
+app.include_router(screenshare.router, prefix="/api/v1")
 app.include_router(automations.router, prefix="/api/v1")
 app.include_router(ws_agent.router)

@@ -1464,3 +1464,113 @@ class SupabaseDeviceStore:
         )
         r.raise_for_status()
         return len(r.json())
+
+
+    # ── screen-share consent sessions ────────────────────────────────────
+
+    async def request_screen_session(
+        self, viewer_id: str, viewer_email: str | None,
+        owner_id: str, device_id: str, device_name: str) -> dict:
+        # dedupe — a second click rejoins the pending request
+        r = await self._client.get(
+            "/screen_sessions",
+            params={"viewer_id": f"eq.{viewer_id}",
+                    "device_id": f"eq.{device_id}",
+                    "status": "eq.pending"},
+        )
+        r.raise_for_status()
+        if r.json():
+            return r.json()[0]
+        r = await self._client.post(
+            "/screen_sessions",
+            json={"viewer_id": viewer_id, "viewer_email": viewer_email,
+                  "owner_id": owner_id, "device_id": device_id,
+                  "device_name": device_name},
+        )
+        r.raise_for_status()
+        return r.json()[0]
+
+    async def get_screen_session(self, session_id: str) -> dict | None:
+        r = await self._client.get(
+            "/screen_sessions", params={"id": f"eq.{session_id}"})
+        r.raise_for_status()
+        rows = r.json()
+        return rows[0] if rows else None
+
+    async def list_screen_sessions(self, user_id: str) -> list[dict]:
+        r = await self._client.get(
+            "/screen_sessions",
+            params={"or": f"(viewer_id.eq.{user_id},owner_id.eq.{user_id})",
+                    "status": "in.(pending,active)",
+                    "order": "created_at.desc", "limit": "50"},
+        )
+        r.raise_for_status()
+        return r.json()
+
+    async def respond_screen_session(
+        self, owner_id: str, session_id: str, approve: bool,
+        ttl_s: float) -> bool:
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        body: dict = {"responded_at": now.isoformat()}
+        if approve:
+            body["status"] = "active"
+            body["expires_at"] = (now + timedelta(seconds=ttl_s)).isoformat()
+        else:
+            body["status"] = "denied"
+        r = await self._client.patch(
+            "/screen_sessions",
+            params={"id": f"eq.{session_id}", "owner_id": f"eq.{owner_id}",
+                    "status": "eq.pending"},
+            headers={"Prefer": "return=representation"}, json=body,
+        )
+        r.raise_for_status()
+        return len(r.json()) == 1
+
+    async def end_screen_session(self, session_id: str, by_owner: bool) -> bool:
+        from datetime import datetime, timezone
+        r = await self._client.patch(
+            "/screen_sessions",
+            params={"id": f"eq.{session_id}",
+                    "status": "in.(pending,active)"},
+            headers={"Prefer": "return=representation"},
+            json={"status": "revoked" if by_owner else "ended",
+                  "ended_at": datetime.now(timezone.utc).isoformat()},
+        )
+        r.raise_for_status()
+        return len(r.json()) == 1
+
+    async def active_screen_session(
+        self, viewer_id: str, device_id: str,
+        session_id: str | None = None) -> dict | None:
+        from datetime import datetime, timezone
+        params = {"viewer_id": f"eq.{viewer_id}",
+                  "device_id": f"eq.{device_id}",
+                  "status": "eq.active",
+                  "or": "(expires_at.is.null,expires_at.gt.%s)" % (
+                      datetime.now(timezone.utc).isoformat())}
+        if session_id:
+            params["id"] = f"eq.{session_id}"
+        r = await self._client.get("/screen_sessions", params=params)
+        r.raise_for_status()
+        rows = r.json()
+        return rows[0] if rows else None
+
+    async def expire_screen_sessions(self, pending_ttl: float = 300) -> int:
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        pend_cut = (now - timedelta(seconds=pending_ttl)).isoformat()
+        n = 0
+        for params in (
+            {"status": "eq.pending", "created_at": f"lt.{pend_cut}"},
+            {"status": "eq.active", "expires_at": f"lte.{now.isoformat()}"},
+        ):
+            r = await self._client.patch(
+                "/screen_sessions", params=params,
+                headers={"Prefer": "return=representation"},
+                json={"status": "expired",
+                      "ended_at": now.isoformat()},
+            )
+            r.raise_for_status()
+            n += len(r.json())
+        return n

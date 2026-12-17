@@ -4,13 +4,13 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, Folders, FolderSync, LayoutGrid, Monitor,
+  ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, Eye, Folders, FolderSync, LayoutGrid, Monitor,
   History, Settings, ShieldCheck, LogOut, Boxes, Search, HardDrive, Menu, Sparkles, X, Zap,
 } from "lucide-react";
 import { apiFetch, API_URL } from "@/lib/api";
 import { useAuth, type Auth } from "@/lib/useAuth";
 import { basename, formatBytes, initials } from "@/lib/format";
-import { FolderArt, StatusDot } from "@/components/ui";
+import { FolderArt, Modal, StatusDot } from "@/components/ui";
 import { ClipboardFab } from "@/components/ClipboardFab";
 import { TransferProvider } from "@/components/TransferCenter";
 import type { Device, SharedFolder } from "@/types";
@@ -167,6 +167,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // desktop icon-rail collapse — persisted; the mobile drawer is always full
   const [collapsed, setCollapsed] = useState(false);
   const [q, setQ] = useState("");
+  // screen-share consent — pending requests aimed at me + live sessions
+  // someone is watching on my devices
+  const [scrSess, setScrSess] = useState<{
+    id: string; status: string; viewer_id: string; owner_id: string;
+    viewer_email?: string; device_id: string; device_name?: string;
+  }[]>([]);
   const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -175,13 +181,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     let alive = true;
     const token = auth.token;
     const load = async () => {
-      const [d, sh, syncReq, accessReq] = await Promise.all([
+      const [d, sh, syncReq, accessReq, scr] = await Promise.all([
         apiFetch<Device[]>("/api/v1/devices", token).catch(() => null),
         apiFetch<{ granted: SharedFolder[] }>("/api/v1/sharing", token).catch(() => null),
         apiFetch<{ requests: unknown[] }>("/api/v1/sync/requests", token).catch(() => null),
         apiFetch<{ incoming: { status: string }[] }>("/api/v1/sharing/requests", token).catch(() => null),
+        apiFetch<{ sessions: typeof scrSess }>("/api/v1/screen-sessions", token).catch(() => null),
       ]);
       if (!alive) return;
+      if (scr) setScrSess(scr.sessions);
       if (d) setDevices(d.filter((x) => !x.revoked_at));
       if (sh) setShared(sh.granted ?? []);
       setCounts({
@@ -193,6 +201,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const t = setInterval(load, 15000);
     return () => { alive = false; clearInterval(t); };
   }, [auth.token]);
+
+  // screen-share consent — requests aimed at my devices + sessions where
+  // someone is currently watching one of my screens
+  const scrPending = scrSess.filter(
+    (s) => s.status === "pending" && s.owner_id === auth.userId);
+  const scrWatched = scrSess.filter(
+    (s) => s.status === "active" && s.owner_id === auth.userId);
+
+  async function respondScreen(id: string, approve: boolean) {
+    try {
+      await apiFetch(`/api/v1/screen-sessions/${id}/respond`, auth.token!, {
+        method: "POST", body: JSON.stringify({ approve }) });
+    } catch { /* already resolved */ }
+    setScrSess((xs) => xs.filter((x) => x.id !== id));
+  }
+
+  async function endWatched(id: string) {
+    try {
+      await apiFetch(`/api/v1/screen-sessions/${id}`, auth.token!, {
+        method: "DELETE" });
+    } catch { /* already finished */ }
+    setScrSess((xs) => xs.filter((x) => x.id !== id));
+  }
 
   useEffect(() => {
     const close = (e: MouseEvent) =>
@@ -366,6 +397,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span className="truncate font-medium">{current?.label ?? "NetSync AI"}</span>
           </div>
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            {scrWatched.length > 0 && (
+              <button
+                onClick={() => endWatched(scrWatched[0].id)}
+                title={`${scrWatched[0].viewer_email ?? "A colleague"} is watching ${scrWatched[0].device_name ?? "your screen"} — click to stop`}
+                className="flex items-center gap-1.5 rounded-full border border-[rgba(248,113,113,0.45)] bg-[rgba(248,113,113,0.12)] px-3 py-1 text-[11px] font-medium text-[var(--color-danger)]">
+                <Eye size={12} className="animate-pulse" /> watched · stop
+              </button>
+            )}
             <BackendBadge />
             <div className="relative" ref={menuRef}>
               <button onClick={() => setMenuOpen((o) => !o)}
@@ -396,6 +435,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="mx-auto flex min-h-full w-full max-w-[1400px] flex-col p-4 sm:p-6 lg:p-8">{children}</div>
         </main>
         <ClipboardFab />
+        {scrPending.length > 0 && auth.token && (
+          <Modal title="Screen-share request"
+            onClose={() => respondScreen(scrPending[0].id, false)}>
+            <p className="text-sm">
+              <span className="font-medium">{scrPending[0].viewer_email ?? "A colleague"}</span>
+              {" wants to watch your screen on "}
+              <span className="font-medium">{scrPending[0].device_name ?? "this computer"}</span>.
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--color-text-dim)]">
+              It's a live view only — they can't control anything, and you can
+              stop it anytime from the watched indicator in the header.
+            </p>
+            <div className="mt-4 flex gap-2">
+              <button className="btn btn-ghost flex-1"
+                onClick={() => respondScreen(scrPending[0].id, false)}>
+                Deny
+              </button>
+              <button className="btn btn-primary flex-1"
+                onClick={() => respondScreen(scrPending[0].id, true)}>
+                <Eye size={14} /> Allow 60 min
+              </button>
+            </div>
+          </Modal>
+        )}
       </div>
     </div>
   );

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft, Check, ChevronDown, ChevronRight, CloudOff, Download, ExternalLink, Eye, FileText, Folder,
-  FolderPlus, FolderX, HardDrive, LayoutGrid, List, ListChecks, Monitor, MonitorSmartphone, MoreHorizontal, Pencil, Plus,
+  FolderPlus, FolderX, HardDrive, LayoutGrid, List, ListChecks, Monitor, MonitorPlay, MonitorSmartphone, MoreHorizontal, Pencil, Plus,
   Link2, Minimize2, Replace, Search, Share2, Tag, Trash2, Upload, X,
 } from "lucide-react";
 import { API_URL_BACKUP, activeUrl, apiFetch } from "@/lib/api";
@@ -16,6 +16,7 @@ import {
   ConfirmDialog, Dropdown, EmptyState, FileIcon, FolderArt, Modal, PageHeader, Spinner, StatusDot,
 } from "@/components/ui";
 import { basename, formatBytes, formatDate, parentPath, timeAgo } from "@/lib/format";
+import { ScreenViewer } from "@/components/ScreenViewer";
 import type { Device, RemoteFileEntry, SharedFolder } from "@/types";
 
 interface Root { path: string; label: string; access: string }
@@ -178,6 +179,13 @@ function FilesInner() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [watchReq, setWatchReq] = useState<{
+    sessionId: string; deviceId: string; name: string;
+    status: string; error?: string;
+  } | null>(null);
+  const [watching, setWatching] = useState<{
+    deviceId: string; name: string; sessionId: string;
+  } | null>(null);
   const [savePicker, setSavePicker] = useState<{
     entry: RemoteFileEntry;
     receivers: { device_id: string; name: string; lan: boolean; offline?: boolean; agent_version?: string; shared?: boolean; root_path?: string }[];
@@ -452,6 +460,55 @@ function FilesInner() {
     } finally {
       setRenameBusy(false);
     }
+  }
+
+  // ask a colleague's machine for a screen-view session — the owner
+  // approves/denies from their dashboard; we poll until they answer
+  async function requestScreen() {
+    if (!picker?.shared || !token) return;
+    const deviceId = picker.deviceId;
+    const name = picker.shared.device_name || picker.label;
+    try {
+      const r = await apiFetch<{ session: { id: string; status: string } }>(
+        `/api/v1/devices/${deviceId}/screen-request`, token,
+        { method: "POST" });
+      setWatchReq({ sessionId: r.session.id, deviceId, name,
+                    status: r.session.status });
+    } catch (e) {
+      setWatchReq({ sessionId: "", deviceId, name, status: "error",
+                    error: e instanceof Error ? e.message : "request failed" });
+    }
+  }
+
+  useEffect(() => {
+    if (!watchReq?.sessionId || watchReq.status !== "pending") return;
+    let dead = false;
+    const poll = async () => {
+      try {
+        const r = await apiFetch<{ session: { status: string } }>(
+          `/api/v1/screen-sessions/${watchReq.sessionId}`, token!);
+        if (dead) return;
+        if (r.session.status === "active") {
+          setWatching({ deviceId: watchReq.deviceId,
+                        name: watchReq.name,
+                        sessionId: watchReq.sessionId });
+          setWatchReq(null);
+        } else if (r.session.status !== "pending") {
+          setWatchReq((w) => w && { ...w, status: r.session.status });
+        }
+      } catch { /* keep polling */ }
+    };
+    const t = setInterval(poll, 2500);
+    poll();
+    return () => { dead = true; clearInterval(t); };
+  }, [watchReq?.sessionId, watchReq?.status, watchReq?.deviceId,
+      watchReq?.name, token]);
+
+  async function endWatchSession(sessionId: string) {
+    try {
+      await apiFetch(`/api/v1/screen-sessions/${sessionId}`, token!, {
+        method: "DELETE" });
+    } catch { /* session may already be finished */ }
   }
 
   async function doDelete() {
@@ -1190,6 +1247,15 @@ function FilesInner() {
                   ? <FolderArt size={16} tone="purple" />
                   : <span className="flex w-4 justify-center"><StatusDot status={p.status} /></span>,
               }))} />
+            {picker?.shared && (
+              <button className="btn btn-ghost flex-1 justify-center sm:flex-none"
+                disabled={picker.status !== "online"}
+                title={picker.status !== "online" ? "Computer is offline"
+                  : `Ask ${picker.shared.device_name} to let you watch their screen`}
+                onClick={requestScreen}>
+                <MonitorPlay size={14} /> Ask for screen
+              </button>
+            )}
             {canWrite && (
               <>
                 <button className="btn btn-ghost flex-1 justify-center sm:flex-none"
@@ -1975,6 +2041,46 @@ function FilesInner() {
             <p className="mt-2.5 text-xs text-[var(--color-danger)]">{renameError}</p>
           )}
         </Modal>
+      )}
+      {/* screen-share request — waits for the colleague's consent */}
+      {watchReq && (
+        <Modal title={`${watchReq.name} — screen request`}
+          onClose={() => setWatchReq(null)}>
+          {watchReq.status === "pending" && (
+            <div className="flex flex-col items-center gap-3 py-6 text-center">
+              <MonitorPlay size={26} className="text-[var(--color-accent)]" />
+              <p className="text-sm">Waiting for {watchReq.name}…</p>
+              <p className="max-w-xs text-xs leading-relaxed text-[var(--color-text-dim)]">
+                They'll see a request in their dashboard — the stream starts
+                automatically when they approve. Requests expire after 5 minutes.
+              </p>
+              <Spinner size={16} />
+            </div>
+          )}
+          {watchReq.status === "denied" && (
+            <p className="py-4 text-center text-sm text-[var(--color-text-dim)]">
+              {watchReq.name} declined the request.
+            </p>
+          )}
+          {watchReq.status === "expired" && (
+            <p className="py-4 text-center text-sm text-[var(--color-text-dim)]">
+              The request timed out — try again when they're around.
+            </p>
+          )}
+          {watchReq.status === "error" && (
+            <p className="py-4 text-center text-sm text-[var(--color-danger)]">
+              {watchReq.error ?? "request failed"}
+            </p>
+          )}
+        </Modal>
+      )}
+      {watching && token && (
+        <ScreenViewer
+          device={{ id: watching.deviceId, name: watching.name } as Device}
+          token={token}
+          sessionId={watching.sessionId}
+          onSessionEnd={endWatchSession}
+          onClose={() => setWatching(null)} />
       )}
       {mkdirOpen && (
         <Modal title="New folder" onClose={() => setMkdirOpen(false)}>

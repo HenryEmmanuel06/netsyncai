@@ -27,8 +27,12 @@ const QUALITY_OPTS = [
 /** Live screen view — polls one JPEG frame per tick. Each request carries
  * the previous frame's hash so an idle desktop returns ~200 bytes instead
  * of a whole image; the counter shows the real bandwidth cost as it runs. */
-export function ScreenViewer({ device, token, onClose }: {
+export function ScreenViewer({ device, token, onClose, sessionId, onSessionEnd }: {
   device: Device; token: string; onClose: () => void;
+  /** colleague consent session — attached to every frame request */
+  sessionId?: string;
+  /** viewer closed while a consent session was active → end it server-side */
+  onSessionEnd?: (sessionId: string) => void;
 }) {
   const [frame, setFrame] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -48,6 +52,7 @@ export function ScreenViewer({ device, token, onClose }: {
         const r = await apiFetch<Frame>(
           `/api/v1/devices/${device.id}/screenshot`
           + `?max_width=1280&quality=${quality}`
+          + (sessionId ? `&session_id=${sessionId}` : "")
           + (hashRef.current ? `&prev_hash=${hashRef.current}` : ""),
           token);
         if (dead) return;
@@ -69,10 +74,15 @@ export function ScreenViewer({ device, token, onClose }: {
     };
     if (!paused) void loop();
     return () => { dead = true; if (timer) clearTimeout(timer); };
-  }, [device.id, token, fps, quality, paused]);
+  }, [device.id, token, fps, quality, paused, sessionId]);
+
+  function close() {
+    if (sessionId) onSessionEnd?.(sessionId);
+    onClose();
+  }
 
   return (
-    <Modal title={`${device.name} — live screen`} onClose={onClose} wide>
+    <Modal title={`${device.name} — live screen`} onClose={close} wide>
       <div className="mb-3 flex items-center gap-2.5">
         <span className={`h-2 w-2 shrink-0 rounded-full ${
           paused ? "bg-[var(--color-warn)]"

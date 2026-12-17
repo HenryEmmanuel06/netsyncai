@@ -129,23 +129,33 @@ async def screenshot(
     max_width: int = 1280,
     quality: int = 50,
     prev_hash: str = "",
+    session_id: str = "",
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
     """One JPEG frame of the remote desktop for the live-view modal.
-    Owner-only — a screenshot of a colleague's screen isn't covered by
-    folder-sharing permissions, so `get_device` (not grants) gates it.
-    `prev_hash` skips the payload when the screen hasn't changed."""
+    Own devices work directly; a colleague's device requires an active
+    consent session (the owner approved it — folder grants never imply
+    screen access). `prev_hash` skips the payload when nothing changed."""
     try:
         await store.get_device(auth.user_id, device_id)
+        own = True
     except DeviceNotFound:
-        raise http_404("device not found")
+        own = False
+    if not own:
+        sess = await store.active_screen_session(
+            auth.user_id, device_id, session_id or None)
+        if sess is None:
+            raise http_404("no active screen-share session")
     if not manager.is_connected(device_id):
         raise http_409("device is offline")
     return await dispatch(device_id, "screenshot", {
         "max_width": min(max(max_width, 320), 3840),
         "quality": min(max(quality, 10), 95),
         "prev_hash": prev_hash,
+        # marks the command as owner-issued — the colleague granted screen
+        # access, not path access; the op itself touches no files
+        "_owner_op": True,
     }, timeout=30)
 
 
