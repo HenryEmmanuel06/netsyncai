@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { MonitorPlay, Pause, Play } from "lucide-react";
+import { MonitorPlay, Pause, Play, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
-import { Dropdown, Modal, Spinner } from "@/components/ui";
+import { Dropdown, Spinner } from "@/components/ui";
 import { formatBytes } from "@/lib/format";
 import type { Device } from "@/types";
 
@@ -51,7 +51,7 @@ export function ScreenViewer({ device, token, onClose, sessionId, onSessionEnd }
       try {
         const r = await apiFetch<Frame>(
           `/api/v1/devices/${device.id}/screenshot`
-          + `?max_width=1280&quality=${quality}`
+          + `?max_width=1600&quality=${quality}`
           + (sessionId ? `&session_id=${sessionId}` : "")
           + (hashRef.current ? `&prev_hash=${hashRef.current}` : ""),
           token);
@@ -76,42 +76,56 @@ export function ScreenViewer({ device, token, onClose, sessionId, onSessionEnd }
     return () => { dead = true; if (timer) clearTimeout(timer); };
   }, [device.id, token, fps, quality, paused, sessionId]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   function close() {
     if (sessionId) onSessionEnd?.(sessionId);
     onClose();
   }
 
+  // full-viewport overlay — a remote desktop deserves the whole screen,
+  // especially on phones where a modal would be stamp-sized
   return (
-    <Modal title={`${device.name} — live screen`} onClose={close} wide>
-      <div className="mb-3 flex items-center gap-2.5">
-        <span className={`h-2 w-2 shrink-0 rounded-full ${
-          paused ? "bg-[var(--color-warn)]"
-          : err ? "bg-[var(--color-danger)]"
-          : "bg-[var(--color-online)]"}`} />
-        <span className="min-w-0 truncate text-xs text-[var(--color-text-dim)]">
-          {paused ? "paused"
-            : err ? "connection trouble — retrying"
-            : `live · ${formatBytes(downloaded)} used`}
+    <div className="fixed inset-0 z-50 flex flex-col bg-black">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 sm:px-4">
+        <MonitorPlay size={16} className="shrink-0 text-[var(--color-accent)]" />
+        <span className="min-w-0 truncate text-sm font-semibold">
+          {device.name}
+          <span className="ml-1.5 font-normal text-[var(--color-text-faint)]">live screen</span>
         </span>
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <Dropdown className="w-28" value={fps} onChange={setFps}
+        <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+          <span className={`h-2 w-2 shrink-0 rounded-full ${
+            paused ? "bg-[var(--color-warn)]"
+            : err ? "bg-[var(--color-danger)]"
+            : "bg-[var(--color-online)]"}`} />
+          <span className="hidden text-xs text-[var(--color-text-dim)] sm:inline">
+            {paused ? "paused" : err ? "reconnecting…" : `live · ${formatBytes(downloaded)}`}
+          </span>
+          <Dropdown className="w-24 sm:w-28" value={fps} onChange={setFps}
             options={SPEED_OPTS} />
-          <Dropdown className="w-36" value={quality} onChange={setQuality}
+          <Dropdown className="w-28 sm:w-36" value={quality} onChange={setQuality}
             options={QUALITY_OPTS} />
-          <button
-            className="btn btn-ghost !p-2"
-            title={paused ? "Resume" : "Pause"}
+          <button className="icon-btn" title={paused ? "Resume" : "Pause"}
             onClick={() => setPaused((p) => !p)}>
-            {paused ? <Play size={14} /> : <Pause size={14} />}
+            {paused ? <Play size={15} /> : <Pause size={15} />}
+          </button>
+          <button className="icon-btn" title="Close (Esc)" onClick={close}>
+            <X size={16} />
           </button>
         </div>
       </div>
-      <div className="relative flex min-h-[240px] items-center justify-center overflow-hidden rounded-xl border border-[var(--color-border)] bg-black">
+
+      {/* the frame owns every free pixel; object-contain keeps aspect */}
+      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
         {frame ? (
           <img src={frame} alt={`${device.name} screen`}
-            className="max-h-[70vh] w-full object-contain" />
+            className="h-full w-full object-contain" />
         ) : (
-          <div className="flex flex-col items-center gap-3 py-14 text-[var(--color-text-dim)]">
+          <div className="flex flex-col items-center gap-3 px-6 text-[var(--color-text-dim)]">
             {err ? (
               <>
                 <MonitorPlay size={26} />
@@ -126,20 +140,23 @@ export function ScreenViewer({ device, token, onClose, sessionId, onSessionEnd }
           </div>
         )}
         {frame && err && (
-          <div className="absolute inset-x-0 bottom-0 bg-[rgba(0,0,0,0.65)] px-3 py-1.5 text-[11px] text-[var(--color-warn)] backdrop-blur">
+          <div className="absolute inset-x-0 bottom-0 bg-[rgba(0,0,0,0.65)] px-3 py-1.5 text-center text-[11px] text-[var(--color-warn)] backdrop-blur">
             {err} — showing the last frame
           </div>
         )}
       </div>
-      <p className="mt-2.5 text-[11px] leading-relaxed text-[var(--color-text-faint)]">
-        Viewing only — the other computer isn't controlled. Frames stop
-        flowing when the screen doesn't change, so an idle desktop costs
-        almost nothing. Close this window to end the stream.
-        <span className="mt-1 block">
-          Watching this very computer? The infinite mirror is normal — the
-          capture includes this viewer itself. Minimize the tab to peek cleanly.
-        </span>
-      </p>
-    </Modal>
+
+      <div className="flex items-center justify-between gap-3 border-t border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 sm:px-4">
+        <p className="min-w-0 truncate text-[11px] text-[var(--color-text-faint)]">
+          view only · nothing is controlled
+          <span className="hidden sm:inline">
+            {" "}· idle frames are skipped so a still screen costs almost nothing
+          </span>
+        </p>
+        <p className="shrink-0 text-[11px] tabular-nums text-[var(--color-text-faint)]">
+          {formatBytes(downloaded)}
+        </p>
+      </div>
+    </div>
   );
 }
