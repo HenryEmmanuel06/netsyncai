@@ -697,24 +697,24 @@ export default function DevicesPage() {
                 {on && <div className="mx-5"><DriveStats deviceId={d.id} token={token!} /></div>}
 
                 <div className="flex-1" />
-                <div className="mt-5 flex items-center gap-2 border-t border-[var(--color-border)] px-3 py-2.5">
-                  <button className="btn btn-ghost !px-2.5 !py-1.5 text-[13px] disabled:opacity-50"
+                <div className="mt-5 flex flex-wrap items-center gap-1.5 border-t border-[var(--color-border)] px-3 py-2.5">
+                  <button className="btn btn-ghost flex-1 basis-[48%] justify-center !px-2.5 !py-1.5 text-[13px] disabled:opacity-50 sm:flex-none sm:basis-auto"
                     disabled={!on} onClick={() => setManage(d)}
                     title={!on ? "Computer is offline" : "Manage shared folders"}>
                     <Folder size={14} /> Manage folders
                   </button>
-                  <button className="btn btn-ghost !px-2.5 !py-1.5 text-[13px] disabled:opacity-50"
+                  <button className="btn btn-ghost flex-1 basis-[48%] justify-center !px-2.5 !py-1.5 text-[13px] disabled:opacity-50 sm:flex-none sm:basis-auto"
                     disabled={!on} onClick={() => setScreenPick(d)}
                     title={!on ? "Computer is offline" : "Watch a live screen — yours or a colleague's"}>
                     <MonitorPlay size={14} /> Screen
                   </button>
-                  <button className="btn btn-ghost !px-2.5 !py-1.5 text-[13px] disabled:opacity-50"
+                  <button className="btn btn-ghost flex-1 basis-[48%] justify-center !px-2.5 !py-1.5 text-[13px] disabled:opacity-50 sm:flex-none sm:basis-auto"
                     disabled={!on} onClick={() => setOfferFor(d)}
                     title={!on ? "Computer is offline" : "Offer your screen to a colleague"}>
                     <Share2 size={14} /> Share
                   </button>
                   <button title="Remove device" aria-label="Remove device" onClick={() => setRevoking(d)}
-                    className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-[var(--color-text-dim)] transition-colors hover:bg-[rgba(248,113,113,0.1)] hover:text-[var(--color-danger)]">
+                    className="inline-flex flex-1 basis-[48%] items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-[var(--color-text-dim)] transition-colors hover:bg-[rgba(248,113,113,0.1)] hover:text-[var(--color-danger)] sm:ml-auto sm:flex-none sm:basis-auto">
                     <Trash2 size={14} /> Remove
                   </button>
                 </div>

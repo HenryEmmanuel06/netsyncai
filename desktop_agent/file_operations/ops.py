@@ -726,6 +726,34 @@ def _update_index_path(ctx: AgentContext, old: Path, new: Path) -> None:
     ctx.conn.commit()
 
 
+def _draw_cursor(im, origin: tuple[int, int]) -> tuple[int, int] | None:
+    """Overlay a recognizable cursor glyph at the real pointer position —
+    PIL's ImageGrab doesn't include the cursor. Returns the image-space
+    position so the caller can fold it into the frame hash (movement must
+    look 'changed'). Windows only; macOS uses `screencapture -C` which
+    captures the real cursor."""
+    if platform.system() != "Windows":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    from PIL import ImageDraw
+    pt = wintypes.POINT()
+    if not ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+        return None
+    px, py = pt.x - origin[0], pt.y - origin[1]
+    draw = ImageDraw.Draw(im)
+    # classic arrow, dark outline + white fill — drawn large enough to
+    # survive the frame's max-width downscale
+    outer = [(0, 0), (0, 20), (5, 15.5), (8.5, 22), (10.8, 21),
+             (8.4, 15), (15.5, 15)]
+    inner = [(1.2, 1.6), (2.6, 13.5), (5.4, 10.9), (8.2, 16.2),
+             (9.6, 15.5), (7.9, 10.5), (12.5, 10.5)]
+    draw.polygon([(x + px, y + py) for x, y in outer],
+                 fill=(10, 10, 10), outline=(0, 0, 0))
+    draw.polygon([(x + px, y + py) for x, y in inner], fill=(255, 255, 255))
+    return (px, py)
+
+
 def _monitors() -> list[dict]:
     """Virtual-screen rectangles, primary first (Windows). Other platforms
     report nothing — the caller falls back to a full-desktop grab."""
@@ -762,23 +790,47 @@ def _grab_frame(args: dict) -> dict:
         idx = int(args["monitor"]) if args.get("monitor") is not None else -1
     except (TypeError, ValueError):
         idx = -1
-    if 0 <= idx < len(mons):
-        m = mons[idx]
+    if platform.system() == "Darwin":
+        # screencapture -C draws the real cursor into the shot for free
         try:
-            im = ImageGrab.grab(bbox=(m["l"], m["t"], m["r"], m["b"]),
-                                all_screens=True)
-        except TypeError:
+            import subprocess
+            with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+                tmp = tf.name
+            subprocess.run(["screencapture", "-x", "-C", tmp],
+                           check=True, timeout=15)
+            im = Image.open(tmp); im.load()
+            os.unlink(tmp)
+        except Exception:
             im = ImageGrab.grab()
+        origin = (0, 0)
+        cursor_pos = None
     else:
-        idx = -1
-        try:
-            im = ImageGrab.grab(all_screens=True)
-        except TypeError:
-            im = ImageGrab.grab()
+        if 0 <= idx < len(mons):
+            m = mons[idx]
+            try:
+                im = ImageGrab.grab(bbox=(m["l"], m["t"], m["r"], m["b"]),
+                                    all_screens=True)
+            except TypeError:
+                im = ImageGrab.grab()
+            origin = (m["l"], m["t"])
+        else:
+            idx = -1
+            try:
+                im = ImageGrab.grab(all_screens=True)
+            except TypeError:
+                im = ImageGrab.grab()
+            import ctypes
+            # the stitched image starts at the virtual-screen origin
+            origin = (ctypes.windll.user32.GetSystemMetrics(76),
+                      ctypes.windll.user32.GetSystemMetrics(77))
+        cursor_pos = _draw_cursor(im, origin)
     # fingerprint the visible content at tiny res — catches window/text
-    # changes, ignores compression noise
+    # changes, ignores compression noise. The cursor position goes in too,
+    # or a moving pointer on a static desktop would look "unchanged".
     small = im.resize((96, 54), Image.BILINEAR)
-    h = hashlib.md5(small.tobytes()).hexdigest()
+    key = small.tobytes() + (
+        f"{cursor_pos[0]},{cursor_pos[1]}".encode() if cursor_pos else b"")
+    h = hashlib.md5(key).hexdigest()
     monitors = [{"index": i,
                  "primary": m["l"] == 0 and m["t"] == 0,
                  "width": m["r"] - m["l"], "height": m["b"] - m["t"]}

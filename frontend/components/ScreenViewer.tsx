@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { MonitorOff, MonitorPlay, Pause, Play, X } from "lucide-react";
+import { MonitorOff, MonitorPlay, Pause, PictureInPicture2, Play, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { ConfirmDialog, Dropdown, Modal, Spinner } from "@/components/ui";
 import type { Device } from "@/types";
@@ -63,7 +63,14 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   const [monitor, setMonitor] = useState("all");
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const [confirmEnd, setConfirmEnd] = useState(false);
+  /** docked mini-window (Chrome's document Picture-in-Picture) — keeps the
+   *  screen visible while the viewer browses other tabs */
+  const [docked, setDocked] = useState(false);
   const hashRef = useRef("");
+  const pipWinRef = useRef<Window | null>(null);
+  const pipImgRef = useRef<HTMLImageElement | null>(null);
+  const pipSupported = typeof window !== "undefined"
+    && !!(window as { documentPictureInPicture?: unknown }).documentPictureInPicture;
 
   useEffect(() => {
     let dead = false;
@@ -81,8 +88,11 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
         if (dead) return;
         if (r.hash) hashRef.current = r.hash;
         if (r.monitors) setMonitors(r.monitors);
-        if (!r.unchanged && r.jpeg)
-          setFrame(`data:image/jpeg;base64,${r.jpeg}`);
+        if (!r.unchanged && r.jpeg) {
+          const src = `data:image/jpeg;base64,${r.jpeg}`;
+          setFrame(src);
+          if (pipImgRef.current) pipImgRef.current.src = src;
+        }
         setErr(null);
       } catch (e) {
         if (dead) return;
@@ -116,7 +126,42 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
 
   /** just leave — the session keeps living; only "End session" kills it */
   function close() {
+    pipWinRef.current?.close();
+    pipWinRef.current = null;
+    pipImgRef.current = null;
     onClose();
+  }
+
+  async function dock() {
+    const api = (window as {
+      documentPictureInPicture?: { requestWindow(o?: object): Promise<Window> };
+    }).documentPictureInPicture;
+    if (!api) return;
+    try {
+      const w = await api.requestWindow({ width: 480, height: 310 });
+      w.document.title = `${device.name} — NetSync live`;
+      w.document.body.style.cssText =
+        "margin:0;background:#000;height:100vh;display:flex;flex-direction:column";
+      const label = w.document.createElement("div");
+      label.style.cssText =
+        "flex:0 0 auto;padding:4px 10px;font:11px system-ui;color:#9ca3af;" +
+        "background:#111;border-bottom:1px solid #222;white-space:nowrap;" +
+        "overflow:hidden;text-overflow:ellipsis";
+      label.textContent = `${device.name} — live screen`;
+      const img = w.document.createElement("img");
+      img.style.cssText = "flex:1;min-height:0;width:100%;object-fit:contain";
+      img.src = frame ?? "";
+      w.document.body.appendChild(label);
+      w.document.body.appendChild(img);
+      pipWinRef.current = w;
+      pipImgRef.current = img;
+      setDocked(true);
+      w.addEventListener("pagehide", () => {
+        pipWinRef.current = null;
+        pipImgRef.current = null;
+        setDocked(false);
+      });
+    } catch { /* user cancelled or window exists */ }
   }
 
   async function endSession() {
@@ -138,7 +183,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
           {device.name}
           <span className="ml-1.5 font-normal text-[var(--color-text-faint)]">live screen</span>
         </span>
-        <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+        <div className="ml-auto flex w-full flex-wrap items-center justify-end gap-1.5 pt-1 sm:w-auto sm:flex-nowrap sm:gap-2 sm:pt-0">
           <span className={`h-2 w-2 shrink-0 rounded-full ${
             ended ? "bg-[var(--color-text-faint)]"
             : paused ? "bg-[var(--color-warn)]"
@@ -171,6 +216,15 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 onClick={() => setPaused((p) => !p)}>
                 {paused ? <Play size={15} /> : <Pause size={15} />}
               </button>
+              {pipSupported && (
+                <button className="icon-btn"
+                  title={docked ? "Docked — stays on top of other tabs"
+                        : "Dock — pop the screen into a floating window"}
+                  onClick={dock}>
+                  <PictureInPicture2 size={15}
+                    className={docked ? "text-[var(--color-accent)]" : ""} />
+                </button>
+              )}
             </>
           )}
           {sessionId && !ended && (
