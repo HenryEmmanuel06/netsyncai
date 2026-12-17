@@ -122,6 +122,33 @@ def _map_errors(fn):
     return wrapper
 
 
+@router.get("/screenshot")
+@_map_errors
+async def screenshot(
+    device_id: str,
+    max_width: int = 1280,
+    quality: int = 50,
+    prev_hash: str = "",
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    """One JPEG frame of the remote desktop for the live-view modal.
+    Owner-only — a screenshot of a colleague's screen isn't covered by
+    folder-sharing permissions, so `get_device` (not grants) gates it.
+    `prev_hash` skips the payload when the screen hasn't changed."""
+    try:
+        await store.get_device(auth.user_id, device_id)
+    except DeviceNotFound:
+        raise http_404("device not found")
+    if not manager.is_connected(device_id):
+        raise http_409("device is offline")
+    return await dispatch(device_id, "screenshot", {
+        "max_width": min(max(max_width, 320), 3840),
+        "quality": min(max(quality, 10), 95),
+        "prev_hash": prev_hash,
+    }, timeout=30)
+
+
 @router.get("/browse", response_model=BrowseResponse)
 @_map_errors
 async def browse(

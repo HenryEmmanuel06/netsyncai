@@ -723,6 +723,44 @@ def _update_index_path(ctx: AgentContext, old: Path, new: Path) -> None:
     ctx.conn.commit()
 
 
+def _grab_frame(args: dict) -> dict:
+    """One JPEG frame of the desktop. `prev_hash` = the viewer's last
+    frame fingerprint — when the screen hasn't visibly changed we send
+    back ~200 bytes instead of a ~100 KB jpeg, so an idle desktop costs
+    almost nothing to watch."""
+    import io
+    from PIL import Image, ImageGrab
+    im = ImageGrab.grab(all_screens=True)
+    # fingerprint the visible content at tiny res — catches window/text
+    # changes, ignores compression noise
+    small = im.resize((96, 54), Image.BILINEAR)
+    h = hashlib.md5(small.tobytes()).hexdigest()
+    if h == args.get("prev_hash"):
+        return {"unchanged": True, "hash": h}
+    max_w = int(args.get("max_width") or 1280)
+    if im.width > max_w:
+        im = im.resize(
+            (max_w, max(1, round(im.height * max_w / im.width))),
+            Image.LANCZOS)
+    buf = io.BytesIO()
+    im.convert("RGB").save(buf, "JPEG",
+                           quality=int(args.get("quality") or 50),
+                           optimize=True)
+    payload = buf.getvalue()
+    return {"jpeg": base64.b64encode(payload).decode(),
+            "hash": h, "width": im.width, "height": im.height,
+            "size": len(payload)}
+
+
+async def op_screenshot(ctx: AgentContext, args: dict) -> dict:
+    """Dashboard live-view frame — ImageGrab blocks, so it runs off the
+    event loop to keep the WS heartbeat alive."""
+    try:
+        return await asyncio.to_thread(_grab_frame, args)
+    except Exception as exc:
+        raise OpDenied(f"screen capture failed: {exc}")
+
+
 HANDLERS: dict[str, Callable[[AgentContext, dict], Awaitable[dict]]] = {
     "browse_folder": op_browse_folder,
     "search_files": op_search_files,
@@ -737,6 +775,7 @@ HANDLERS: dict[str, Callable[[AgentContext, dict], Awaitable[dict]]] = {
     "convert_document": op_convert_document,
     "compress_image": op_compress_image,
     "open_file": op_open_file,
+    "screenshot": op_screenshot,
     "lan_receive": op_lan_receive,
     "lan_push": op_lan_push,
 }

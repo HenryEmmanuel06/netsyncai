@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft, Check, ChevronRight, Copy, Download, Folder,
-  FolderPlus, HardDrive, Laptop, Monitor, Plus, RefreshCcw, Search,
+  FolderPlus, HardDrive, Laptop, Monitor, MonitorPlay, Plus, RefreshCcw, Search,
   ShieldCheck, Trash2,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -15,6 +15,7 @@ import { basename, formatBytes, formatDate, timeAgo } from "@/lib/format";
 import type { Device, LocalDirEntry, SharedFolderInfo } from "@/types";
 
 import { useAgentDownload } from "@/lib/download";
+import { ScreenViewer } from "@/components/ScreenViewer";
 
 const AGENT_DOWNLOAD_URL = process.env.NEXT_PUBLIC_AGENT_DOWNLOAD_URL ?? "";
 
@@ -422,6 +423,7 @@ export default function DevicesPage() {
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [pairOpen, setPairOpen] = useState(false);
   const [manage, setManage] = useState<Device | null>(null);
+  const [watching, setWatching] = useState<Device | null>(null);
   const [revoking, setRevoking] = useState<Device | null>(null);
 
   const load = useCallback(async () => {
@@ -522,6 +524,11 @@ export default function DevicesPage() {
                     title={!on ? "Computer is offline" : "Manage shared folders"}>
                     <Folder size={14} /> Manage folders
                   </button>
+                  <button className="btn btn-ghost !px-2.5 !py-1.5 text-[13px] disabled:opacity-50"
+                    disabled={!on} onClick={() => setWatching(d)}
+                    title={!on ? "Computer is offline" : "Watch this computer's screen live"}>
+                    <MonitorPlay size={14} /> Screen
+                  </button>
                   <button title="Remove device" aria-label="Remove device" onClick={() => setRevoking(d)}
                     className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-[var(--color-text-dim)] transition-colors hover:bg-[rgba(248,113,113,0.1)] hover:text-[var(--color-danger)]">
                     <Trash2 size={14} /> Remove
@@ -536,6 +543,10 @@ export default function DevicesPage() {
       {pairOpen && <PairModal token={token!} onClose={() => setPairOpen(false)} />}
       {manage && token && (
         <FolderManager device={manage} token={token} onClose={() => setManage(null)} />
+      )}
+      {watching && token && (
+        <ScreenViewer device={watching} token={token}
+          onClose={() => setWatching(null)} />
       )}
       {revoking && (
         <ConfirmDialog
