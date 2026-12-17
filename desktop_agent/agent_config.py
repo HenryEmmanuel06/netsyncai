@@ -19,7 +19,7 @@ import os
 import sys
 from pathlib import Path
 
-AGENT_VERSION = "0.4.26"
+AGENT_VERSION = "0.4.27"
 
 
 def _config_path() -> Path | None:

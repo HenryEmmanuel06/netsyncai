@@ -187,6 +187,16 @@ async def agent_socket(
                 for p in await store.get_sync_participants(env.payload["session_id"]):
                     if p["device_id"] != env.payload["from_device"]:
                         await manager.send(p["device_id"], raw)
+            elif env.type is MessageType.SCREEN_RESPOND:
+                # tray Allow/Deny from the machine being watched — the
+                # device's owner must match the session owner (the store
+                # method enforces it, so spoofing another device fails)
+                from app.api.screenshare import SESSION_TTL_S
+                await store.respond_screen_session(
+                    device.owner_id,
+                    str(env.payload.get("session_id", "")),
+                    bool(env.payload.get("approve")),
+                    SESSION_TTL_S)
             elif env.type is MessageType.SYNC_REQUEST:
                 await manager.send(env.payload["origin_device"], raw)
             else:

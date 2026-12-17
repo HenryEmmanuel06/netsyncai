@@ -14,6 +14,8 @@ from pydantic import BaseModel
 
 from app.api.deps import current_auth, get_device_store
 from app.errors import http_404, http_409
+from app.networking.connections import manager
+from app.protocol import Envelope, MessageType
 from app.security.jwt import AuthContext
 from app.services.device_registry import DeviceNotFound, DeviceStore
 
@@ -43,6 +45,15 @@ async def request_screen(
     await store.expire_screen_sessions(PENDING_TTL_S)
     sess = await store.request_screen_session(
         auth.user_id, auth.email, dev.owner_id, dev.id, dev.name)
+    if sess["status"] == "pending":
+        # wake the agent on that machine — tray popup with Allow/Deny, so
+        # the colleague doesn't have to be watching the dashboard
+        await manager.send(dev.id, Envelope(
+            type=MessageType.SCREEN_NOTIFY,
+            payload={"session_id": sess["id"],
+                     "viewer_email": sess.get("viewer_email") or auth.email,
+                     "device_name": dev.name},
+        ).model_dump_json())
     return {"session": sess}
 
 
@@ -82,7 +93,16 @@ async def respond(
         auth.user_id, session_id, body.approve, SESSION_TTL_S)
     if not ok:
         raise http_409("request is no longer pending — or isn't yours")
-    return {"session": await store.get_screen_session(session_id)}
+    sess = await store.get_screen_session(session_id)
+    if body.approve and sess:
+        # the tray on the watched machine gets a "you're being watched"
+        # notification too — even when approval came from the dashboard
+        await manager.send(sess["device_id"], Envelope(
+            type=MessageType.SCREEN_NOTIFY,
+            payload={"session_id": sess["id"], "kind": "watching",
+                     "viewer_email": sess.get("viewer_email")},
+        ).model_dump_json())
+    return {"session": sess}
 
 
 @router.delete("/screen-sessions/{session_id}")
@@ -99,4 +119,9 @@ async def end_session(
     by_owner = s["owner_id"] == auth.user_id
     if not await store.end_screen_session(session_id, by_owner):
         raise http_409("session already finished")
+    await manager.send(s["device_id"], Envelope(
+        type=MessageType.SCREEN_NOTIFY,
+        payload={"session_id": session_id, "kind": "stopped",
+                 "viewer_email": s.get("viewer_email")},
+    ).model_dump_json())
     return {"ended": session_id}

@@ -102,6 +102,10 @@ class AgentApp:
         self.windows: dict[str, object] = {}
         self.pairing_busy = False
         self.device_name: str | None = None
+        # pending screen-share request pushed by the cloud — answered from
+        # the tray menu; responder is a coroutine bound to the live socket
+        self.pending_screen: dict | None = None
+        self.screen_responder = None
 
     # ── plumbing ──────────────────────────────────────────────────────────
 
@@ -210,6 +214,12 @@ class AgentApp:
             item("Open dashboard", lambda: self.post(self.open_dashboard), default=True),
             item("Connect this computer…", lambda: self.post(self.show_welcome),
                  visible=lambda _: self.state in ("unpaired", "rejected")),
+            item(lambda icon: f"Allow {self._screen_asker()} to view your screen",
+                 lambda: self.post(lambda: self.respond_screen(True)),
+                 visible=lambda _: self.pending_screen is not None),
+            item("Deny screen request",
+                 lambda: self.post(lambda: self.respond_screen(False)),
+                 visible=lambda _: self.pending_screen is not None),
             item("Open log folder", lambda: self.post(self.open_logs)),
             pystray.Menu.SEPARATOR,
             item("Quit NetSync AI", lambda: self.post(self.quit)),
@@ -243,10 +253,72 @@ class AgentApp:
                                      "account. Connect it again to keep using it.")
 
     def notify(self, message: str) -> None:
+        if self.tray is not None:
+            try:
+                self.tray.notify(message, "NetSync AI")
+                return
+            except Exception:
+                pass
+        if sys.platform == "darwin":
+            # no pystray tray on mac — fall back to a native notification
+            try:
+                safe = message.replace('"', '\\"')
+                subprocess.Popen([
+                    "osascript", "-e",
+                    f'display notification "{safe}" with title "NetSync AI"',
+                ])
+            except Exception:
+                pass
+
+    # ── screen-share consent ──────────────────────────────────────────────
+
+    def _screen_asker(self) -> str:
+        return (self.pending_screen or {}).get("viewer_email") or "a colleague"
+
+    def _refresh_tray(self) -> None:
         try:
-            self.tray.notify(message, "NetSync AI")
+            if self.tray is not None:
+                self.tray.update_menu()
         except Exception:
             pass
+
+    def screen_request(self, payload: dict, responder) -> None:
+        """Cloud pushed a screen-share event — request → popup + tray
+        Allow/Deny; watching/stopped → notification only. Runs on the Tk
+        thread via post(); un-answered requests clear themselves after
+        the backend's 5-minute pending TTL."""
+        payload = payload or {}
+        kind = payload.get("kind", "request")
+        who = payload.get("viewer_email") or "a colleague"
+        if kind != "request":
+            self.notify(f"{who} is watching your screen now."
+                        if kind == "watching"
+                        else "Screen sharing stopped.")
+            return
+        self.pending_screen = payload
+        self.screen_responder = responder
+        who = self._screen_asker()
+        self.notify(f"{who} wants to watch your screen — "
+                    "right-click the tray icon to allow or deny.")
+        self._refresh_tray()
+        self.root.after(5 * 60 * 1000,
+                        lambda: self.post(self._expire_screen))
+
+    def _expire_screen(self) -> None:
+        if self.pending_screen is not None:
+            self.pending_screen = None
+            self.screen_responder = None
+            self._refresh_tray()
+
+    def respond_screen(self, approve: bool) -> None:
+        responder = self.screen_responder
+        self.pending_screen = None
+        self.screen_responder = None
+        self._refresh_tray()
+        if responder is not None and self.loop is not None:
+            asyncio.run_coroutine_threadsafe(responder(approve), self.loop)
+        self.notify("Screen sharing allowed — they can see this screen now."
+                    if approve else "Screen request denied.")
 
     # ── agent loop ────────────────────────────────────────────────────────
 
@@ -265,7 +337,9 @@ class AgentApp:
             try:
                 await run_forever(coordinator, s["device_id"], s["device_credential"],
                                   AGENT_VERSION, conn=conn, on_status=on_status,
-                                  machine_id=machine_id(conn))
+                                  machine_id=machine_id(conn),
+                                  on_screen_request=lambda p, r: self.post(
+                                      lambda: self.screen_request(p, r)))
             except CredentialRejected:
                 pass  # already reported through on_status
             finally:

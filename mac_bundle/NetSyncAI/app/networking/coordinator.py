@@ -170,6 +170,17 @@ async def _handle_message(raw: str, send, ctx=None, tasks=None) -> None:
                 tasks.add(t)
                 t.add_done_callback(_watch_task)
                 t.add_done_callback(tasks.discard)
+    elif env.type is MessageType.SCREEN_NOTIFY:
+        if ctx is not None and ctx.on_screen_request is not None:
+            sid = str(env.payload.get("session_id", ""))
+
+            async def _respond(approve: bool) -> None:
+                await send(Envelope(
+                    type=MessageType.SCREEN_RESPOND,
+                    payload={"session_id": sid, "approve": approve},
+                ).model_dump_json())
+
+            ctx.on_screen_request(env.payload, _respond)
     elif env.type is MessageType.ERROR:
         log.warning("coordinator error: %s", env.payload)
 
@@ -184,6 +195,7 @@ async def run_session(
     on_status=None,
     machine_id: str = "",
     lan=None,
+    on_screen_request=None,
 ) -> None:
     """One connection attempt: hello → message loop. Raises on failure;
     the caller (run_forever) owns retry/backoff policy."""
@@ -226,6 +238,7 @@ async def run_session(
             from file_operations.ops import AgentContext, HANDLERS
             from synchronization.sync_engine import SYNC_HANDLERS, SyncEngine
             ctx = AgentContext(conn, ws.send)
+            ctx.on_screen_request = on_screen_request
             ctx.lan = lan
             ctx.sync = SyncEngine(ctx, device_id)
             HANDLERS.update(SYNC_HANDLERS)
@@ -260,6 +273,7 @@ async def run_forever(
     conn=None,
     on_status=None,
     machine_id: str = "",
+    on_screen_request=None,
 ) -> None:
     """Reconnecting outer loop — the agent's main resident coroutine.
     Raises CredentialRejected when the device must be re-paired.
@@ -289,7 +303,8 @@ async def run_forever(
             try:
                 await run_session(
                     url, device_id, credential, agent_version,
-                    conn=conn, on_status=on_status, machine_id=machine_id, lan=lan,
+                    conn=conn, on_status=on_status, machine_id=machine_id,
+                    lan=lan, on_screen_request=on_screen_request,
                 )
             except (asyncio.CancelledError, CredentialRejected) as exc:
                 if isinstance(exc, CredentialRejected):

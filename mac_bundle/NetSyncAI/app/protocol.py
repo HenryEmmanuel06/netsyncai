@@ -34,6 +34,9 @@ class MessageType(str, Enum):
     # sync (agent -> cloud -> peer agent)
     SYNC_EVENT = "sync.event"
     SYNC_REQUEST = "sync.request"
+    # screen-share consent: backend→agent popup, agent→backend answer
+    SCREEN_NOTIFY = "screen.notify"
+    SCREEN_RESPOND = "screen.respond"
     # LAN-direct transfer progress (agent -> cloud)
     LAN_PROGRESS = "lan.progress"
     # bidirectional
