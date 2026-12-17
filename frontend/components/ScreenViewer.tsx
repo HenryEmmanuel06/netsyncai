@@ -22,6 +22,18 @@ const QUALITY_OPTS = [
   { value: "50", label: "Standard (~50)" },
   { value: "70", label: "Sharp (~70)" },
 ];
+const RES_OPTS = [
+  { value: "1280", label: "1280p" },
+  { value: "1600", label: "1600p" },
+  { value: "1920", label: "1920p" },
+];
+/** the overlay stays full-screen, but the frame itself is sized by the
+ *  viewer — 'fill' is what shipped before and felt too big */
+const SIZE_OPTS: Record<string, { label: string; maxW: string; maxH: string }> = {
+  comfortable: { label: "Comfortable", maxW: "66rem", maxH: "70vh" },
+  large: { label: "Large", maxW: "92rem", maxH: "84vh" },
+  fill: { label: "Fill", maxW: "100%", maxH: "100%" },
+};
 
 /** Live screen view — polls one JPEG frame per tick. Each request carries
  * the previous frame's hash so an idle desktop returns ~200 bytes instead
@@ -43,6 +55,8 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   const [paused, setPaused] = useState(false);
   const [fps, setFps] = useState("1");
   const [quality, setQuality] = useState("50");
+  const [resolution, setResolution] = useState("1600");
+  const [size, setSize] = useState("large");
   const [confirmEnd, setConfirmEnd] = useState(false);
   const hashRef = useRef("");
 
@@ -54,7 +68,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
       try {
         const r = await apiFetch<Frame>(
           `/api/v1/devices/${device.id}/screenshot`
-          + `?max_width=1600&quality=${quality}`
+          + `?max_width=${resolution}&quality=${quality}`
           + (sessionId ? `&session_id=${sessionId}` : "")
           + (hashRef.current ? `&prev_hash=${hashRef.current}` : ""),
           token);
@@ -80,7 +94,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     };
     if (!paused && !ended) void loop();
     return () => { dead = true; if (timer) clearTimeout(timer); };
-  }, [device.id, token, fps, quality, paused, sessionId, ended]);
+  }, [device.id, token, fps, quality, resolution, paused, sessionId, ended]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
@@ -124,6 +138,12 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 options={SPEED_OPTS} />
               <Dropdown className="w-28 sm:w-36" value={quality} onChange={setQuality}
                 options={QUALITY_OPTS} />
+              <Dropdown className="w-24 sm:w-28" value={resolution}
+                onChange={setResolution} options={RES_OPTS} />
+              <Dropdown className="w-28 sm:w-36" value={size}
+                onChange={setSize}
+                options={Object.entries(SIZE_OPTS).map(([v, o]) =>
+                  ({ value: v, label: o.label }))} />
               <button className="icon-btn" title={paused ? "Resume" : "Pause"}
                 onClick={() => setPaused((p) => !p)}>
                 {paused ? <Play size={15} /> : <Pause size={15} />}
@@ -160,8 +180,18 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
             <button className="btn btn-primary" onClick={close}>Close</button>
           </div>
         ) : frame ? (
-          <img src={frame} alt={`${device.name} screen`}
-            className="h-full w-full object-contain" />
+          <div className="flex h-full w-full items-center justify-center">
+            <div
+              className="flex items-center justify-center"
+              style={{
+                maxWidth: SIZE_OPTS[size].maxW,
+                maxHeight: SIZE_OPTS[size].maxH,
+                width: "100%", height: "100%",
+              }}>
+              <img src={frame} alt={`${device.name} screen`}
+                className="max-h-full max-w-full object-contain" />
+            </div>
+          </div>
         ) : (
           <div className="flex flex-col items-center gap-3 px-6 text-[var(--color-text-dim)]">
             {err ? (
