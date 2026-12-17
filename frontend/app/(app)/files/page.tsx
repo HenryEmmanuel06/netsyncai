@@ -188,6 +188,9 @@ function FilesInner() {
   const [watching, setWatching] = useState<{
     deviceId: string; name: string; sessionId: string;
   } | null>(null);
+  // live consent sessions I hold — device_id → session_id. Drives the
+  // button label: "Ask for screen" (none) → "View screen" (rejoin).
+  const [watchSessions, setWatchSessions] = useState<Record<string, string>>({});
   const [savePicker, setSavePicker] = useState<{
     entry: RemoteFileEntry;
     receivers: { device_id: string; name: string; lan: boolean; offline?: boolean; agent_version?: string; shared?: boolean; root_path?: string }[];
@@ -338,6 +341,28 @@ function FilesInner() {
     return () => clearInterval(t);
   }, [token, loadPickers]);
 
+  // refresh my active screen sessions alongside the picker poll —
+  // a revoked/expired session drops the button back to "Ask for screen"
+  useEffect(() => {
+    if (!token) return;
+    let dead = false;
+    const refresh = async () => {
+      try {
+        const r = await apiFetch<{ sessions: {
+          id: string; viewer_id: string; device_id: string; status: string;
+        }[] }>("/api/v1/screen-sessions", token);
+        if (dead) return;
+        const map: Record<string, string> = {};
+        for (const s of r.sessions)
+          if (s.status === "active") map[s.device_id] = s.id;
+        setWatchSessions(map);
+      } catch { /* keep last */ }
+    };
+    void refresh();
+    const t = setInterval(refresh, 20000);
+    return () => { dead = true; clearInterval(t); };
+  }, [token]);
+
   // the folder being viewed was unshared → drop it from view entirely
   useEffect(() => {
     if (!selected || !pickers?.length || pickers.some((p) => p.id === selected)) return;
@@ -470,6 +495,12 @@ function FilesInner() {
     if (!picker?.shared || !token) return;
     const deviceId = picker.deviceId;
     const name = picker.shared.device_name || picker.label;
+    // a live session already covers this device — straight in, no ask
+    const existing = watchSessions[deviceId];
+    if (existing) {
+      setWatching({ deviceId, name, sessionId: existing });
+      return;
+    }
     try {
       const r = await apiFetch<{ session: { id: string; status: string } }>(
         `/api/v1/devices/${deviceId}/screen-request`, token,
@@ -499,6 +530,7 @@ function FilesInner() {
           setWatching({ deviceId: watchReq.deviceId,
                         name: watchReq.name,
                         sessionId: watchReq.sessionId });
+          setWatchSessions((w) => ({ ...w, [watchReq.deviceId]: watchReq.sessionId }));
           setWatchReq(null);
         } else if (r.session.status !== "pending") {
           setWatchReq((w) => w && { ...w, status: r.session.status });
@@ -1251,9 +1283,11 @@ function FilesInner() {
               <button className="btn btn-ghost flex-1 justify-center sm:flex-none"
                 disabled={picker.status !== "online"}
                 title={picker.status !== "online" ? "Computer is offline"
-                  : `Ask ${picker.shared.device_name} to let you watch their screen`}
+                  : watchSessions[picker.deviceId]
+                    ? "Continue watching — your earlier consent is still live"
+                    : `Ask ${picker.shared.device_name} to let you watch their screen`}
                 onClick={requestScreen}>
-                <MonitorPlay size={14} /> Ask for screen
+                <MonitorPlay size={14} /> {watchSessions[picker.deviceId] ? "View screen" : "Ask for screen"}
               </button>
             )}
             {canWrite && (
