@@ -35,6 +35,55 @@ class OfferRequest(BaseModel):
     viewer: str          # email / user id / @handle of the colleague
 
 
+class EmailRequest(BaseModel):
+    email: str           # the colleague whose screen you want to see
+    device_id: str | None = None   # picked when they run several PCs
+
+
+@router.post("/screen-request-by-email")
+async def request_by_email(
+    body: EmailRequest,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    """Ask for a screen without any folder sharing — the colleague's
+    consent IS the permission. Email resolves the user; a single-PC
+    colleague is targeted automatically, several PCs come back as a
+    device picker."""
+    await store.expire_screen_sessions(PENDING_TTL_S)
+    owner_id = await store.resolve_user(body.email.strip())
+    if owner_id is None:
+        raise http_422(f"cannot resolve user '{body.email}'")
+    if owner_id == auth.user_id:
+        raise http_409("that's you — open your own screen instead")
+    devices = [d for d in await store.list_devices(owner_id)
+               if not d.revoked_at]
+    if body.device_id:
+        target = next((d for d in devices if d.id == body.device_id), None)
+        if target is None:
+            raise http_404("device not found")
+    elif not devices:
+        raise http_404("no computers found for that user")
+    elif len(devices) == 1:
+        target = devices[0]
+    else:
+        return {"devices": [{"id": d.id, "name": d.name,
+                             "online": manager.is_connected(d.id)}
+                            for d in devices]}
+    sess = await store.request_screen_session(
+        auth.user_id, auth.email, target.owner_id, target.id, target.name)
+    if sess["status"] == "pending":
+        await manager.send(target.id, Envelope(
+            type=MessageType.SCREEN_NOTIFY,
+            payload={"session_id": sess["id"],
+                     "viewer_email": sess.get("viewer_email") or auth.email,
+                     "device_name": target.name},
+        ).model_dump_json())
+    browser_events.notify(target.owner_id, "screen.request",
+                          {"session_id": sess["id"]})
+    return {"session": sess}
+
+
 @router.post("/devices/{device_id}/screen-offer")
 async def offer_screen(
     device_id: str,

@@ -10,12 +10,13 @@ import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
 import {
   ConfirmDialog, Dropdown, EmptyState, Modal, PageHeader, PageSkeleton, Spinner,
+  StatusDot,
 } from "@/components/ui";
 import { basename, formatBytes, formatDate, timeAgo } from "@/lib/format";
 import type { Device, LocalDirEntry, SharedFolderInfo } from "@/types";
 
 import { useAgentDownload } from "@/lib/download";
-import { ScreenViewer } from "@/components/ScreenViewer";
+import { ScreenViewer, WatchWaiter } from "@/components/ScreenViewer";
 
 const AGENT_DOWNLOAD_URL = process.env.NEXT_PUBLIC_AGENT_DOWNLOAD_URL ?? "";
 
@@ -475,12 +476,132 @@ function OfferScreenModal({ device, token, onClose }: {
   );
 }
 
+function ScreenPickModal({ device, token, onOwn, onSent, onActive, onClose }: {
+  device: Device; token: string; onOwn: () => void; onClose: () => void;
+  /** request sent and waiting for the colleague */
+  onSent: (req: { sessionId: string; deviceId: string; name: string;
+                  status: string; error?: string }) => void;
+  /** a still-live session answered instantly */
+  onActive: (req: { sessionId: string; deviceId: string; name: string }) => void;
+}) {
+  const [mode, setMode] = useState<"pick" | "email" | "device">("pick");
+  const [who, setWho] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [theirDevices, setTheirDevices] = useState<{
+    id: string; name: string; online: boolean;
+  }[]>([]);
+
+  async function ask(deviceId?: string, name?: string) {
+    if (!who.trim()) return;
+    setBusy(true); setErr(null);
+    try {
+      const r = await apiFetch<{
+        session?: { id: string; status: string;
+                    device_id?: string; device_name?: string };
+        devices?: { id: string; name: string; online: boolean }[];
+      }>("/api/v1/screen-request-by-email", token, {
+        method: "POST",
+        body: JSON.stringify(
+          deviceId ? { email: who.trim(), device_id: deviceId }
+                   : { email: who.trim() }),
+      });
+      if (r.devices) { setTheirDevices(r.devices); setMode("device"); return; }
+      const s = r.session!;
+      const req = { sessionId: s.id,
+                    deviceId: s.device_id ?? deviceId ?? "",
+                    name: s.device_name ?? name ?? who.trim(),
+                    status: s.status };
+      if (s.status === "active") onActive(req); else onSent(req);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "request failed");
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <Modal title="Watch a screen" onClose={onClose}>
+      {mode === "pick" && (
+        <div className="grid gap-2">
+          <button className="card flex items-center gap-3 p-3.5 text-left transition hover:border-[var(--color-border-strong)]"
+            onClick={onOwn}>
+            <Monitor size={18} className="shrink-0 text-[var(--color-accent)]" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{device.name}</p>
+              <p className="text-xs text-[var(--color-text-dim)]">
+                This computer — yours, no permission needed
+              </p>
+            </div>
+          </button>
+          <button className="card flex items-center gap-3 p-3.5 text-left transition hover:border-[var(--color-border-strong)]"
+            onClick={() => setMode("email")}>
+            <MonitorPlay size={18} className="shrink-0 text-[var(--color-accent)]" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">A colleague's computer</p>
+              <p className="text-xs text-[var(--color-text-dim)]">
+                Ask with their email — they consent first
+              </p>
+            </div>
+          </button>
+        </div>
+      )}
+
+      {mode === "email" && (
+        <>
+          <p className="mb-3 text-xs leading-relaxed text-[var(--color-text-dim)]">
+            Their dashboard and tray get an Allow/Deny prompt instantly —
+            nothing shows until they agree.
+          </p>
+          <div className="flex gap-2">
+            <input className="input flex-1" placeholder="colleague@company.com"
+              value={who} onChange={(e) => setWho(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && ask()} />
+            <button className="btn btn-primary" onClick={() => ask()}
+              disabled={busy || !who.trim()}>
+              {busy ? <Spinner size={14} /> : <MonitorPlay size={14} />} Ask
+            </button>
+          </div>
+          {err && <p className="mt-2 text-xs text-[var(--color-danger)]">{err}</p>}
+        </>
+      )}
+
+      {mode === "device" && (
+        <>
+          <p className="mb-3 text-xs text-[var(--color-text-dim)]">
+            {who.trim()} has {theirDevices.length} computers — pick one:
+          </p>
+          <div className="grid gap-2">
+            {theirDevices.map((d) => (
+              <button key={d.id}
+                className="card flex items-center gap-3 p-3 text-left transition hover:border-[var(--color-border-strong)] disabled:opacity-50"
+                disabled={busy || !d.online}
+                onClick={() => ask(d.id, d.name)}>
+                <StatusDot status={d.online ? "online" : "offline"} />
+                <span className="min-w-0 flex-1 truncate text-sm font-medium">{d.name}</span>
+                {!d.online && (
+                  <span className="text-[11px] text-[var(--color-text-faint)]">offline</span>)}
+              </button>
+            ))}
+          </div>
+          {err && <p className="mt-2 text-xs text-[var(--color-danger)]">{err}</p>}
+        </>
+      )}
+    </Modal>
+  );
+}
+
 export default function DevicesPage() {
   const { token } = useAuth();
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [pairOpen, setPairOpen] = useState(false);
   const [manage, setManage] = useState<Device | null>(null);
-  const [watching, setWatching] = useState<Device | null>(null);
+  const [watching, setWatching] = useState<{
+    device: Device; sessionId?: string;
+  } | null>(null);
+  const [watchReq, setWatchReq] = useState<{
+    sessionId: string; deviceId: string; name: string;
+    status: string; error?: string;
+  } | null>(null);
+  const [screenPick, setScreenPick] = useState<Device | null>(null);
   const [offerFor, setOfferFor] = useState<Device | null>(null);
   const [revoking, setRevoking] = useState<Device | null>(null);
 
@@ -583,8 +704,8 @@ export default function DevicesPage() {
                     <Folder size={14} /> Manage folders
                   </button>
                   <button className="btn btn-ghost !px-2.5 !py-1.5 text-[13px] disabled:opacity-50"
-                    disabled={!on} onClick={() => setWatching(d)}
-                    title={!on ? "Computer is offline" : "Watch this computer's screen live"}>
+                    disabled={!on} onClick={() => setScreenPick(d)}
+                    title={!on ? "Computer is offline" : "Watch a live screen — yours or a colleague's"}>
                     <MonitorPlay size={14} /> Screen
                   </button>
                   <button className="btn btn-ghost !px-2.5 !py-1.5 text-[13px] disabled:opacity-50"
@@ -607,8 +728,29 @@ export default function DevicesPage() {
       {manage && token && (
         <FolderManager device={manage} token={token} onClose={() => setManage(null)} />
       )}
+      {screenPick && token && (
+        <ScreenPickModal device={screenPick} token={token}
+          onOwn={() => { setWatching({ device: screenPick }); setScreenPick(null); }}
+          onSent={(req) => { setWatchReq(req); setScreenPick(null); }}
+          onActive={(req) => {
+            setWatching({ device: { id: req.deviceId, name: req.name } as Device,
+                          sessionId: req.sessionId });
+            setWatchReq(null); setScreenPick(null);
+          }}
+          onClose={() => setScreenPick(null)} />
+      )}
+      {watchReq && token && (
+        <WatchWaiter req={watchReq} token={token}
+          onActive={(req) => {
+            setWatching({ device: { id: req.deviceId, name: req.name } as Device,
+                          sessionId: req.sessionId });
+            setWatchReq(null);
+          }}
+          onDone={() => setWatchReq(null)} />
+      )}
       {watching && token && (
-        <ScreenViewer device={watching} token={token}
+        <ScreenViewer device={watching.device} token={token}
+          sessionId={watching.sessionId}
           onClose={() => setWatching(null)} />
       )}
       {offerFor && token && (

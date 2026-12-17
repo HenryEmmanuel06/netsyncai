@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MonitorOff, MonitorPlay, Pause, Play, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
-import { ConfirmDialog, Dropdown, Spinner } from "@/components/ui";
+import { ConfirmDialog, Dropdown, Modal, Spinner } from "@/components/ui";
 import type { Device } from "@/types";
 
 interface MonitorInfo { index: number; primary: boolean; width: number; height: number }
@@ -256,5 +256,80 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
           onCancel={() => setConfirmEnd(false)} />
       )}
     </div>
+  );
+}
+
+
+/** "waiting for consent" dialog — polls the session until the other side
+ * answers, then hands control back to the caller. Shared by the Files
+ * page (Ask for screen) and the Devices page (ask by email). */
+export function WatchWaiter({ req, token, onActive, onDone }: {
+  req: { sessionId: string; deviceId: string; name: string;
+         status: string; error?: string };
+  token: string;
+  onActive: (req: { sessionId: string; deviceId: string; name: string }) => void;
+  onDone: () => void;
+}) {
+  const [status, setStatus] = useState(req.status);
+
+  useEffect(() => {
+    if (req.status !== "pending" || !req.sessionId) return;
+    let dead = false;
+    const poll = async () => {
+      try {
+        const r = await apiFetch<{ session: { status: string } }>(
+          `/api/v1/screen-sessions/${req.sessionId}`, token);
+        if (dead) return;
+        if (r.session.status === "active") {
+          onActive(req);
+        } else if (r.session.status !== "pending") {
+          setStatus(r.session.status);
+        }
+      } catch { /* keep polling */ }
+    };
+    const t = setInterval(poll, 2500);
+    poll();
+    return () => { dead = true; clearInterval(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [req.sessionId, req.status, token]);
+
+  const show = status === "pending" ? "waiting"
+    : status === "denied" ? "denied" : status === "expired" ? "expired"
+    : "error";
+
+  return (
+    <Modal title="Ask for screen" onClose={onDone}>
+      <div className="py-5 text-center">
+        {show === "waiting" && (
+          <>
+            <Spinner />
+            <p className="mt-4 text-sm">Request sent to {req.name}</p>
+            <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-text-dim)]">
+              They can allow or deny from their dashboard or system tray.
+              This expires in 5 minutes.
+            </p>
+          </>
+        )}
+        {show === "denied" && (
+          <>
+            <X size={26} className="mx-auto text-[var(--color-danger)]" />
+            <p className="mt-3 text-sm font-medium">{req.name} declined</p>
+            <p className="mt-1.5 text-xs text-[var(--color-text-dim)]">
+              Ask them in person, or try again later.
+            </p>
+            <button className="btn btn-primary mt-4" onClick={onDone}>OK</button>
+          </>
+        )}
+        {(show === "expired" || show === "error") && (
+          <>
+            <MonitorPlay size={26} className="mx-auto text-[var(--color-text-dim)]" />
+            <p className="mt-3 text-sm font-medium">
+              {req.error || "The request expired — try asking again"}
+            </p>
+            <button className="btn btn-primary mt-4" onClick={onDone}>OK</button>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }

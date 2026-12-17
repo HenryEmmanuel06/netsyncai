@@ -16,7 +16,7 @@ import {
   ConfirmDialog, Dropdown, EmptyState, FileIcon, FolderArt, Modal, PageHeader, PageSkeleton, Spinner, StatusDot,
 } from "@/components/ui";
 import { basename, formatBytes, formatDate, parentPath, timeAgo } from "@/lib/format";
-import { ScreenViewer } from "@/components/ScreenViewer";
+import { ScreenViewer, WatchWaiter } from "@/components/ScreenViewer";
 import type { Device, RemoteFileEntry, SharedFolder } from "@/types";
 
 interface Root { path: string; label: string; access: string }
@@ -517,31 +517,6 @@ function FilesInner() {
                     error: e instanceof Error ? e.message : "request failed" });
     }
   }
-
-  useEffect(() => {
-    if (!watchReq?.sessionId || watchReq.status !== "pending") return;
-    let dead = false;
-    const poll = async () => {
-      try {
-        const r = await apiFetch<{ session: { status: string } }>(
-          `/api/v1/screen-sessions/${watchReq.sessionId}`, token!);
-        if (dead) return;
-        if (r.session.status === "active") {
-          setWatching({ deviceId: watchReq.deviceId,
-                        name: watchReq.name,
-                        sessionId: watchReq.sessionId });
-          setWatchSessions((w) => ({ ...w, [watchReq.deviceId]: watchReq.sessionId }));
-          setWatchReq(null);
-        } else if (r.session.status !== "pending") {
-          setWatchReq((w) => w && { ...w, status: r.session.status });
-        }
-      } catch { /* keep polling */ }
-    };
-    const t = setInterval(poll, 2500);
-    poll();
-    return () => { dead = true; clearInterval(t); };
-  }, [watchReq?.sessionId, watchReq?.status, watchReq?.deviceId,
-      watchReq?.name, token]);
 
   async function doDelete() {
     if (!picker || !deleting) return;
@@ -2078,36 +2053,15 @@ function FilesInner() {
         </Modal>
       )}
       {/* screen-share request — waits for the colleague's consent */}
-      {watchReq && (
-        <Modal title={`${watchReq.name} — screen request`}
-          onClose={() => setWatchReq(null)}>
-          {watchReq.status === "pending" && (
-            <div className="flex flex-col items-center gap-3 py-6 text-center">
-              <MonitorPlay size={26} className="text-[var(--color-accent)]" />
-              <p className="text-sm">Waiting for {watchReq.name}…</p>
-              <p className="max-w-xs text-xs leading-relaxed text-[var(--color-text-dim)]">
-                They'll see a request in their dashboard — the stream starts
-                automatically when they approve. Requests expire after 5 minutes.
-              </p>
-              <Spinner size={16} />
-            </div>
-          )}
-          {watchReq.status === "denied" && (
-            <p className="py-4 text-center text-sm text-[var(--color-text-dim)]">
-              {watchReq.name} declined the request.
-            </p>
-          )}
-          {watchReq.status === "expired" && (
-            <p className="py-4 text-center text-sm text-[var(--color-text-dim)]">
-              The request timed out — try again when they're around.
-            </p>
-          )}
-          {watchReq.status === "error" && (
-            <p className="py-4 text-center text-sm text-[var(--color-danger)]">
-              {watchReq.error ?? "request failed"}
-            </p>
-          )}
-        </Modal>
+      {watchReq && token && (
+        <WatchWaiter req={watchReq} token={token}
+          onActive={(req) => {
+            setWatching({ deviceId: req.deviceId, name: req.name,
+                          sessionId: req.sessionId });
+            setWatchSessions((w) => ({ ...w, [req.deviceId]: req.sessionId }));
+            setWatchReq(null);
+          }}
+          onDone={() => setWatchReq(null)} />
       )}
       {watching && token && (
         <ScreenViewer
