@@ -726,19 +726,65 @@ def _update_index_path(ctx: AgentContext, old: Path, new: Path) -> None:
     ctx.conn.commit()
 
 
+def _monitors() -> list[dict]:
+    """Virtual-screen rectangles, primary first (Windows). Other platforms
+    report nothing — the caller falls back to a full-desktop grab."""
+    if platform.system() != "Windows":
+        return []
+    import ctypes
+    from ctypes import wintypes
+    rects: list[dict] = []
+    Proc = ctypes.WINFUNCTYPE(
+        wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
+        ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+
+    def _cb(hm, hdc, r, lp):
+        x = r.contents
+        rects.append({"l": x.left, "t": x.top, "r": x.right, "b": x.bottom})
+        return True
+
+    ctypes.windll.user32.EnumDisplayMonitors(0, 0, Proc(_cb), 0)
+    rects.sort(key=lambda m: not (m["l"] == 0 and m["t"] == 0))  # primary first
+    return rects
+
+
 def _grab_frame(args: dict) -> dict:
-    """One JPEG frame of the desktop. `prev_hash` = the viewer's last
-    frame fingerprint — when the screen hasn't visibly changed we send
-    back ~200 bytes instead of a ~100 KB jpeg, so an idle desktop costs
-    almost nothing to watch. macOS asks for Screen Recording permission
-    on first use."""
+    """One JPEG frame of the desktop — all monitors stitched together, or
+    a single one when `monitor` selects it. `prev_hash` = the viewer's
+    last frame fingerprint — when the screen hasn't visibly changed we
+    send back ~200 bytes instead of a ~100 KB jpeg, so an idle desktop
+    costs almost nothing to watch. macOS asks for Screen Recording
+    permission on first use."""
     import io
     from PIL import Image, ImageGrab
-    im = ImageGrab.grab()
+    mons = _monitors()
+    idx = -1
+    try:
+        idx = int(args["monitor"]) if args.get("monitor") is not None else -1
+    except (TypeError, ValueError):
+        idx = -1
+    if 0 <= idx < len(mons):
+        m = mons[idx]
+        try:
+            im = ImageGrab.grab(bbox=(m["l"], m["t"], m["r"], m["b"]),
+                                all_screens=True)
+        except TypeError:
+            im = ImageGrab.grab()
+    else:
+        idx = -1
+        try:
+            im = ImageGrab.grab(all_screens=True)
+        except TypeError:
+            im = ImageGrab.grab()
     small = im.resize((96, 54), Image.BILINEAR)
     h = hashlib.md5(small.tobytes()).hexdigest()
+    monitors = [{"index": i,
+                 "primary": m["l"] == 0 and m["t"] == 0,
+                 "width": m["r"] - m["l"], "height": m["b"] - m["t"]}
+                for i, m in enumerate(mons)]
     if h == args.get("prev_hash"):
-        return {"unchanged": True, "hash": h}
+        return {"unchanged": True, "hash": h,
+                "monitor": idx, "monitors": monitors}
     max_w = int(args.get("max_width") or 1280)
     if im.width > max_w:
         im = im.resize(
@@ -750,7 +796,8 @@ def _grab_frame(args: dict) -> dict:
                            optimize=True)
     payload = buf.getvalue()
     return {"jpeg": base64.b64encode(payload).decode(),
-            "hash": h, "width": im.width, "height": im.height,
+            "hash": h, "monitor": idx, "monitors": monitors,
+            "width": im.width, "height": im.height,
             "size": len(payload)}
 
 

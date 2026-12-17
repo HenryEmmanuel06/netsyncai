@@ -6,9 +6,11 @@ import { apiFetch } from "@/lib/api";
 import { ConfirmDialog, Dropdown, Spinner } from "@/components/ui";
 import type { Device } from "@/types";
 
+interface MonitorInfo { index: number; primary: boolean; width: number; height: number }
 interface Frame {
   jpeg?: string; hash?: string; unchanged?: boolean;
   width?: number; height?: number; size?: number;
+  monitor?: number; monitors?: MonitorInfo[];
 }
 
 const SPEED_OPTS = [
@@ -57,6 +59,9 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   const [quality, setQuality] = useState("50");
   const [resolution, setResolution] = useState("1600");
   const [size, setSize] = useState("large");
+  /** extended displays — "all" stitches them; a number grabs just one */
+  const [monitor, setMonitor] = useState("all");
+  const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const hashRef = useRef("");
 
@@ -70,10 +75,12 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
           `/api/v1/devices/${device.id}/screenshot`
           + `?max_width=${resolution}&quality=${quality}`
           + (sessionId ? `&session_id=${sessionId}` : "")
+          + (monitor !== "all" ? `&monitor=${monitor}` : "")
           + (hashRef.current ? `&prev_hash=${hashRef.current}` : ""),
           token);
         if (dead) return;
         if (r.hash) hashRef.current = r.hash;
+        if (r.monitors) setMonitors(r.monitors);
         if (!r.unchanged && r.jpeg)
           setFrame(`data:image/jpeg;base64,${r.jpeg}`);
         setErr(null);
@@ -94,7 +101,12 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     };
     if (!paused && !ended) void loop();
     return () => { dead = true; if (timer) clearTimeout(timer); };
-  }, [device.id, token, fps, quality, resolution, paused, sessionId, ended]);
+  }, [device.id, token, fps, quality, resolution, monitor,
+      paused, sessionId, ended]);
+
+  // switching displays → drop the hash so the first frame always comes
+  // through even if the new monitor is momentarily identical
+  useEffect(() => { hashRef.current = ""; setFrame(null); }, [monitor]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
@@ -144,6 +156,17 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 onChange={setSize}
                 options={Object.entries(SIZE_OPTS).map(([v, o]) =>
                   ({ value: v, label: o.label }))} />
+              {monitors.length > 1 && (
+                <Dropdown className="w-28 sm:w-32" value={monitor}
+                  onChange={setMonitor}
+                  options={[
+                    { value: "all", label: "All displays" },
+                    ...monitors.map((m) => ({
+                      value: String(m.index),
+                      label: `Display ${m.index + 1}${m.primary ? " ★" : ""}`,
+                    })),
+                  ]} />
+              )}
               <button className="icon-btn" title={paused ? "Resume" : "Pause"}
                 onClick={() => setPaused((p) => !p)}>
                 {paused ? <Play size={15} /> : <Pause size={15} />}

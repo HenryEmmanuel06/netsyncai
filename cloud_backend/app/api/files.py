@@ -130,6 +130,7 @@ async def screenshot(
     quality: int = 50,
     prev_hash: str = "",
     session_id: str = "",
+    monitor: int | None = None,
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
@@ -149,14 +150,17 @@ async def screenshot(
             raise http_404("no active screen-share session")
     if not manager.is_connected(device_id):
         raise http_409("device is offline")
-    return await dispatch(device_id, "screenshot", {
+    args = {
         "max_width": min(max(max_width, 320), 3840),
         "quality": min(max(quality, 10), 95),
         "prev_hash": prev_hash,
         # marks the command as owner-issued — the colleague granted screen
         # access, not path access; the op itself touches no files
         "_owner_op": True,
-    }, timeout=30)
+    }
+    if monitor is not None:
+        args["monitor"] = monitor
+    return await dispatch(device_id, "screenshot", args, timeout=30)
 
 
 @router.get("/browse", response_model=BrowseResponse)
