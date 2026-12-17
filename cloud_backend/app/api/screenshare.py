@@ -92,8 +92,8 @@ async def offer_screen(
     store: DeviceStore = Depends(get_device_store),
 ):
     """Owner pushes their screen to a colleague — the colleague consents,
-    then watches. Gated on real sharing: the viewer must already have a
-    grant on some folder of this device."""
+    then watches. No folder sharing needed: the owner is choosing to show
+    their own screen, and the colleague still has to accept."""
     try:
         dev = await store.get_device(auth.user_id, device_id)
     except DeviceNotFound:
@@ -103,15 +103,6 @@ async def offer_screen(
         raise http_422(f"cannot resolve user '{body.viewer}'")
     if viewer_id == auth.user_id:
         raise http_409("that's you — just open the screen directly")
-    shares = [s for s in await store.list_shares_owned(auth.user_id)
-              if s["device_id"] == device_id]
-    allowed = set()
-    for s in shares:
-        for g in await store.list_grants(s["id"]):
-            allowed.add(g["subject_user_id"])
-    if viewer_id not in allowed:
-        raise http_409(
-            "no shared-folder access — share a folder with them first")
     await store.expire_screen_sessions(PENDING_TTL_S)
     sess = await store.request_screen_session(
         viewer_id,

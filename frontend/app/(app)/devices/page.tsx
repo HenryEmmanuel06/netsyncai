@@ -456,9 +456,9 @@ function OfferScreenModal({ device, token, onClose }: {
       ) : (
         <>
           <p className="mb-3 text-xs leading-relaxed text-[var(--color-text-dim)]">
-            Offer your screen to a colleague who already has access to one of
-            your shared folders. They consent once, then watch for up to an
-            hour — you can stop it anytime.
+            Offer your screen to any colleague by email — no shared folder
+            needed. They accept once, then watch for up to an hour — you can
+            stop it anytime.
           </p>
           <div className="flex gap-2">
             <input className="input flex-1" placeholder="colleague@company.com"
