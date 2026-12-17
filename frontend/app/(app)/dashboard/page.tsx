@@ -11,7 +11,7 @@ import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
 import { useTransfers } from "@/components/TransferCenter";
 import {
-  CardHeader, FileIcon, FolderArt, IconTile, Spinner, StatCard, StatusDot,
+  CardHeader, FileIcon, FolderArt, IconTile, PageSkeleton, Spinner, StatCard, StatusDot,
 } from "@/components/ui";
 import { basename, formatBytes, timeAgo } from "@/lib/format";
 import type { ActivityItem, Device, SharedFolder, SyncSession } from "@/types";
@@ -74,6 +74,9 @@ function DashboardInner() {
   const [q, setQ] = useState("");
   const [searching, setSearching] = useState(false);
   const [allResults, setAllResults] = useState<AllSearchResult[] | null>(null);
+  // stays false until the first load completes — until then the skeleton
+  // stands in so the dashboard doesn't flash "0 devices" and empty cards
+  const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -88,6 +91,7 @@ function DashboardInner() {
     setSyncs(s.filter((x) => x.state !== "stopped"));
     setActivity(a);
     setShares(sh);
+    setLoaded(true);
   }, [token]);
 
   useEffect(() => {
@@ -145,6 +149,8 @@ function DashboardInner() {
           <Link href="/permissions" className="btn btn-primary"><Share2 size={14} /> Share a folder</Link>
         </div>
       </div>
+
+      {!loaded ? <PageSkeleton cards={4} rows={4} /> : (<>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard tone="purple" icon={<Monitor size={18} />} value={online.length}
@@ -306,6 +312,7 @@ function DashboardInner() {
           </div>
         </div>
       </div>
+      </>)}
     </div>
   );
 }

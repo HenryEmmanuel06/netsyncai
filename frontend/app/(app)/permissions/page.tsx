@@ -9,7 +9,7 @@ import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
 import {
   ConfirmDialog, Dropdown, EmptyState, FolderArt, Modal, PageHeader,
-  PermBadges, Spinner,
+  PageSkeleton, PermBadges, Spinner,
 } from "@/components/ui";
 import { basename, initials, timeAgo } from "@/lib/format";
 import type { Device, GrantEntry, SharedFolder, SharedFolderInfo } from "@/types";
@@ -95,6 +95,9 @@ export default function PermissionsPage() {
   const [blocked, setBlocked] = useState<BlockedUser[] | null>(null);
   const [blockSubject, setBlockSubject] = useState("");
   const [approveRole, setApproveRole] = useState<Record<string, string>>({});
+  // skeleton until the first load — the page's empty sections otherwise
+  // flash before real grants arrive
+  const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -123,6 +126,7 @@ export default function PermissionsPage() {
     ]);
     setRequests(req);
     setBlocked(bl?.blocked ?? []);
+    setLoaded(true);
   }, [token]);
 
   useEffect(() => { load(); }, [load]);
@@ -352,6 +356,7 @@ export default function PermissionsPage() {
         <div className="card mb-4 px-4 py-3 text-sm text-[var(--color-danger)]">{error}</div>
       )}
 
+      {!loaded ? <PageSkeleton cards={3} rows={4} /> : (<>
       <div className="segmented mb-5">
         <button className={`tab ${tab === "folders" ? "tab-active" : ""}`}
           onClick={() => setTab("folders")}>Shared Folders</button>
@@ -878,6 +883,7 @@ export default function PermissionsPage() {
           onCancel={() => setConfirmStop(null)}
         />
       )}
+      </>)}
     </div>
   );
 }

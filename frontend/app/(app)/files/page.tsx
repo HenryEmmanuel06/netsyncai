@@ -13,7 +13,7 @@ import { API_URL_BACKUP, activeUrl, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
 import { useTransfers } from "@/components/TransferCenter";
 import {
-  ConfirmDialog, Dropdown, EmptyState, FileIcon, FolderArt, Modal, PageHeader, Spinner, StatusDot,
+  ConfirmDialog, Dropdown, EmptyState, FileIcon, FolderArt, Modal, PageHeader, PageSkeleton, Spinner, StatusDot,
 } from "@/components/ui";
 import { basename, formatBytes, formatDate, parentPath, timeAgo } from "@/lib/format";
 import { ScreenViewer } from "@/components/ScreenViewer";
@@ -170,7 +170,9 @@ function FilesInner() {
   const params = useSearchParams();
   const { token } = useAuth();
   const transfers = useTransfers();
-  const [pickers, setPickers] = useState<Picker[]>([]);
+  // null until the first picker load — the skeleton stands in so the
+  // page doesn't flash the "all shared folders" empty state
+  const [pickers, setPickers] = useState<Picker[] | null>(null);
   const [selected, setSelected] = useState<string>("");
   const [roots, setRoots] = useState<Root[]>([]);
   const [path, setPath] = useState("");
@@ -251,7 +253,7 @@ function FilesInner() {
   const [unshare, setUnshare] = useState<Root | null>(null);
 
   const picker = useMemo(
-    () => pickers.find((p) => p.id === selected),
+    () => (pickers ?? []).find((p) => p.id === selected),
     [pickers, selected],
   );
 
@@ -338,7 +340,7 @@ function FilesInner() {
 
   // the folder being viewed was unshared → drop it from view entirely
   useEffect(() => {
-    if (!selected || pickers.length === 0 || pickers.some((p) => p.id === selected)) return;
+    if (!selected || !pickers?.length || pickers.some((p) => p.id === selected)) return;
     setSelected(""); setEntries([]); setRoots([]); setPath(""); setSearchMode(false);
     setError(null);
     setNotice("That folder is no longer shared with you.");
@@ -382,7 +384,7 @@ function FilesInner() {
   function select(id: string) {
     setSelected(id);
     setEntries([]); setRoots([]); setPath(""); setSearchMode(false);
-    const p = pickers.find((x) => x.id === id);
+    const p = (pickers ?? []).find((x) => x.id === id);
     if (p) browse(p.deviceId, p.startPath);
   }
 
@@ -1218,7 +1220,7 @@ function FilesInner() {
   // group colleague shares by their owning device for the tree
   const sharedGroups = useMemo(() => {
     const g = new Map<string, { deviceId: string; name: string; items: Picker[] }>();
-    for (const p of pickers.filter((x) => x.shared)) {
+    for (const p of (pickers ?? []).filter((x) => x.shared)) {
       const cur = g.get(p.deviceId) ?? {
         deviceId: p.deviceId, name: p.shared!.device_name, items: [],
       };
@@ -1236,7 +1238,7 @@ function FilesInner() {
           <>
             <Dropdown className="w-full sm:w-auto sm:min-w-[220px]" align="right" value={selected} onChange={select}
               placeholder="Choose a computer…"
-              options={pickers.map((p) => ({
+              options={(pickers ?? []).map((p) => ({
                 value: p.id,
                 label: p.shared ? (p.shared.label || basename(p.shared.root_path)) : p.label,
                 hint: p.shared
@@ -1281,6 +1283,7 @@ function FilesInner() {
         }
       />
 
+      {pickers === null ? <PageSkeleton cards={2} rows={5} /> : (<>
       {/* toolbar: path bar + search + view toggle */}
       <div className="card mb-4 flex flex-wrap items-center gap-2 p-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 pl-1">
@@ -2141,6 +2144,7 @@ function FilesInner() {
           border-radius: 0.4rem; padding: 0.4rem 0.6rem; font-size: 0.8rem; text-align: left; }
         .menu-item:hover { background: var(--color-surface-2); }
       `}</style>
+      </>)}
     </div>
   );
 }

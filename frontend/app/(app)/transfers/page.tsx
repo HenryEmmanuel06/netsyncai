@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { useTransfers, type Transfer } from "@/components/TransferCenter";
 import { useAuth } from "@/lib/useAuth";
-import { EmptyState, FileIcon, PageHeader } from "@/components/ui";
+import { EmptyState, FileIcon, PageHeader, PageSkeleton } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import type { Device, SyncSession } from "@/types";
@@ -50,6 +50,9 @@ export default function TransfersPage() {
   const [syncRows, setSyncRows] = useState<SyncRow[]>([]);
   const [hist, setHist] = useState<HistoryRow[]>([]);
   const [devNames, setDevNames] = useState<Map<string, string>>(new Map());
+  // skeleton until the first poll lands — the tab list + "no transfers"
+  // empty state otherwise flash before real rows arrive
+  const [loaded, setLoaded] = useState(false);
   const activeTab = TABS.find((t) => t.key === tab)!;
   const rows = [...transfers].reverse().filter(activeTab.filter);
   const counts = Object.fromEntries(TABS.map((t) => [t.key, transfers.filter(t.filter).length]));
@@ -96,6 +99,7 @@ export default function TransfersPage() {
           }
         }
         setSyncRows([...byId.values()]);
+        setLoaded(true);
       } catch { /* backend unreachable — leave the last snapshot */ }
     };
     void tick();
@@ -141,6 +145,7 @@ export default function TransfersPage() {
         }
       />
 
+      {!loaded ? <PageSkeleton cards={0} rows={5} /> : (<>
       <div className="segmented mb-5">
         {TABS.map((t) => (
           <button key={t.key} onClick={() => setTab(t.key)}
@@ -164,6 +169,7 @@ export default function TransfersPage() {
             token={token} />)}
         </div>
       )}
+      </>)}
     </div>
   );
 }

@@ -9,7 +9,7 @@ import {
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
 import {
-  ConfirmDialog, Dropdown, EmptyState, Modal, PageHeader, Spinner,
+  ConfirmDialog, Dropdown, EmptyState, Modal, PageHeader, PageSkeleton, Spinner,
 } from "@/components/ui";
 import { basename, formatBytes, formatDate, timeAgo } from "@/lib/format";
 import type { Device, LocalDirEntry, SharedFolderInfo } from "@/types";
@@ -462,7 +462,7 @@ export default function DevicesPage() {
       />
 
       {devices === null ? (
-        <div className="py-16 text-center"><Spinner /></div>
+        <PageSkeleton cards={3} rows={2} />
       ) : devices.length === 0 ? (
         <EmptyState
           icon={<Monitor size={20} />}

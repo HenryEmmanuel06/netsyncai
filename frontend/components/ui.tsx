@@ -461,3 +461,33 @@ export function StatusDot({ status }: { status: string }) {
     </span>
   );
 }
+
+
+/** Full-page placeholder while a page's first fetch is in flight —
+ * matches the real layout loosely so content doesn't "pop". */
+export function PageSkeleton({ cards = 3, rows = 4 }: { cards?: number; rows?: number }) {
+  return (
+    <div className="animate-pulse" aria-busy="true" aria-label="Loading">
+      <div className="mb-5 flex items-end justify-between gap-4">
+        <div>
+          <div className="h-7 w-48 rounded-lg bg-[var(--color-surface-3)]" />
+          <div className="mt-2 h-3.5 w-72 max-w-full rounded-md bg-[var(--color-surface-2)]" />
+        </div>
+        <div className="flex gap-2">
+          <div className="h-9 w-24 rounded-xl bg-[var(--color-surface-2)]" />
+          <div className="h-9 w-32 rounded-xl bg-[var(--color-surface-3)]" />
+        </div>
+      </div>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {Array.from({ length: cards }).map((_, i) => (
+          <div key={i} className="h-28 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)]" />
+        ))}
+      </div>
+      <div className="mt-4 space-y-3">
+        {Array.from({ length: rows }).map((_, i) => (
+          <div key={i} className="h-11 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)]" />
+        ))}
+      </div>
+    </div>
+  );
+}

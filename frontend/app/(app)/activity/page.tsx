@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
-import { Dropdown, EmptyState, PageHeader, Spinner } from "@/components/ui";
+import { Dropdown, EmptyState, PageHeader, PageSkeleton, Spinner } from "@/components/ui";
 import { basename, formatDate, timeAgo } from "@/lib/format";
 import type { ActivityItem } from "@/types";
 
@@ -100,7 +100,7 @@ export default function ActivityPage() {
         </div>
       )}
       {items === null ? (
-        <div className="py-16 text-center"><Spinner /></div>
+        <PageSkeleton cards={0} rows={6} />
       ) : items.length === 0 ? (
         <EmptyState icon={<History size={20} />} title="No activity yet"
           hint="Pair a computer and share a folder — everything you do is recorded here." />

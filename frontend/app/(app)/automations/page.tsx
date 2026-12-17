@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Pause, Play, Plus, Sparkles, Trash2, Zap } from "lucide-react";
 import { useAuth } from "@/lib/useAuth";
 import { apiFetch } from "@/lib/api";
-import { Dropdown, EmptyState, PageHeader, Spinner } from "@/components/ui";
+import { Dropdown, EmptyState, PageHeader, PageSkeleton, Spinner } from "@/components/ui";
 
 interface Schedule {
   id: string;
@@ -120,7 +120,7 @@ export default function AutomationsPage() {
       </div>
 
       {rows === null ? (
-        <div className="py-16 text-center"><Spinner /></div>
+        <PageSkeleton cards={0} rows={4} />
       ) : rows.length === 0 ? (
         <EmptyState icon={<Zap size={20} />} title="No automations yet"
           hint="Schedule a recurring task above — like weekly screenshot cleanup or daily photo compression." />
