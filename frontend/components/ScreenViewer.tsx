@@ -14,10 +14,11 @@ interface Frame {
 }
 
 const SPEED_OPTS = [
-  { value: "0.5", label: "0.5 fps" },
   { value: "1", label: "1 fps" },
   { value: "2", label: "2 fps" },
   { value: "4", label: "4 fps" },
+  { value: "6", label: "6 fps" },
+  { value: "8", label: "8 fps" },
 ];
 const QUALITY_OPTS = [
   { value: "35", label: "Light (~35)" },
@@ -55,7 +56,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   /** the other side ended/revoked — terminal, show the farewell card */
   const [ended, setEnded] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [fps, setFps] = useState("1");
+  const [fps, setFps] = useState("4");
   const [quality, setQuality] = useState("50");
   const [resolution, setResolution] = useState("1600");
   const [size, setSize] = useState("large");
@@ -84,11 +85,22 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   const pipSupported = typeof window !== "undefined"
     && !!(window as { documentPictureInPicture?: unknown }).documentPictureInPicture;
 
+  // Pipelined poll: each frame is a full browser → cloud → agent round
+  // trip (often 300-700ms), so waiting for one before asking for the next
+  // caps the rate at ~1-2 fps no matter the setting. Instead a ticker
+  // fires every 1/fps and keeps up to MAX_INFLIGHT requests overlapping;
+  // a sequence number drops any response that arrives after a newer one.
   useEffect(() => {
+    if (paused || ended) return;
     let dead = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const loop = async () => {
-      const t0 = Date.now();
+    let inflight = 0;
+    let seq = 0;
+    let shown = 0;
+    const MAX_INFLIGHT = Number(fps) >= 2 ? 3 : 1;
+
+    const fetchOne = async () => {
+      const my = ++seq;
+      inflight++;
       try {
         const r = await apiFetch<Frame>(
           `/api/v1/devices/${device.id}/screenshot`
@@ -97,7 +109,8 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
           + (monitor !== "all" ? `&monitor=${monitor}` : "")
           + (hashRef.current ? `&prev_hash=${hashRef.current}` : ""),
           token);
-        if (dead) return;
+        if (dead || my < shown) return;   // stale — a newer frame already landed
+        shown = my;
         if (r.hash) hashRef.current = r.hash;
         if (r.monitors) setMonitors(r.monitors);
         if (!r.unchanged && r.jpeg) {
@@ -116,14 +129,16 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
           setEnded(true);
         else
           setErr(msg);
+      } finally {
+        inflight--;
       }
-      if (!dead)
-        timer = setTimeout(
-          loop,
-          Math.max(200, 1000 / Number(fps) - (Date.now() - t0)));
     };
-    if (!paused && !ended) void loop();
-    return () => { dead = true; if (timer) clearTimeout(timer); };
+
+    void fetchOne();
+    const tick = setInterval(() => {
+      if (!dead && inflight < MAX_INFLIGHT) void fetchOne();
+    }, Math.max(100, 1000 / Number(fps)));
+    return () => { dead = true; clearInterval(tick); };
   }, [device.id, token, fps, quality, resolution, monitor,
       paused, sessionId, ended]);
 

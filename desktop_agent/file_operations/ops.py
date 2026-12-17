@@ -738,20 +738,51 @@ def _draw_cursor(im, origin: tuple[int, int]) -> tuple[int, int] | None:
     from ctypes import wintypes
     from PIL import ImageDraw
     pt = wintypes.POINT()
-    if not ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+    # physical coords — must match ImageGrab's physical-pixel capture, or
+    # display scaling (125%/150%) shifts the pointer off its real spot
+    get = getattr(ctypes.windll.user32, "GetPhysicalCursorPos", None) \
+        or ctypes.windll.user32.GetCursorPos
+    if not get(ctypes.byref(pt)):
         return None
     px, py = pt.x - origin[0], pt.y - origin[1]
     draw = ImageDraw.Draw(im)
-    # classic arrow, dark outline + white fill — drawn large enough to
-    # survive the frame's max-width downscale
+    # classic arrow, dark outline + white fill — sized to the display so it
+    # stays the same visual size on 1080p and 4K panels
+    s = max(1.0, im.height / 1080)
     outer = [(0, 0), (0, 20), (5, 15.5), (8.5, 22), (10.8, 21),
              (8.4, 15), (15.5, 15)]
     inner = [(1.2, 1.6), (2.6, 13.5), (5.4, 10.9), (8.2, 16.2),
              (9.6, 15.5), (7.9, 10.5), (12.5, 10.5)]
-    draw.polygon([(x + px, y + py) for x, y in outer],
+    draw.polygon([(x * s + px, y * s + py) for x, y in outer],
                  fill=(10, 10, 10), outline=(0, 0, 0))
-    draw.polygon([(x + px, y + py) for x, y in inner], fill=(255, 255, 255))
+    draw.polygon([(x * s + px, y * s + py) for x, y in inner],
+                 fill=(255, 255, 255))
     return (px, py)
+
+
+class _DpiAware:
+    """Per-monitor-v2 DPI awareness for the capture thread. Without it,
+    monitor rects + cursor come back in *scaled* coords while ImageGrab
+    captures physical pixels — the cursor lands in the wrong place on any
+    display that isn't at 100%."""
+
+    def __enter__(self):
+        self.prev = self.fn = None
+        if platform.system() == "Windows":
+            import ctypes
+            fn = getattr(ctypes.windll.user32,
+                         "SetThreadDpiAwarenessContext", None)
+            if fn:
+                fn.restype = ctypes.c_void_p
+                fn.argtypes = [ctypes.c_void_p]
+                self.fn = fn
+                self.prev = fn(-4)  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        return self
+
+    def __exit__(self, *exc):
+        if self.fn and self.prev:
+            self.fn(self.prev)
+        return False
 
 
 def _monitors() -> list[dict]:
@@ -782,6 +813,11 @@ def _grab_frame(args: dict) -> dict:
     last frame fingerprint — when the screen hasn't visibly changed we
     send back ~200 bytes instead of a ~100 KB jpeg, so an idle desktop
     costs almost nothing to watch."""
+    with _DpiAware():
+        return _grab_frame_inner(args)
+
+
+def _grab_frame_inner(args: dict) -> dict:
     import io
     from PIL import Image, ImageGrab
     mons = _monitors()
@@ -840,13 +876,15 @@ def _grab_frame(args: dict) -> dict:
                 "monitor": idx, "monitors": monitors}
     max_w = int(args.get("max_width") or 1280)
     if im.width > max_w:
+        # BILINEAR + reducing_gap ≈ LANCZOS quality for screen content at a
+        # fraction of the CPU — the encode was a big slice of frame time
         im = im.resize(
             (max_w, max(1, round(im.height * max_w / im.width))),
-            Image.LANCZOS)
+            Image.BILINEAR, reducing_gap=2.0)
     buf = io.BytesIO()
+    # no optimize=True: it's a second Huffman pass for ~3% smaller files
     im.convert("RGB").save(buf, "JPEG",
-                           quality=int(args.get("quality") or 50),
-                           optimize=True)
+                           quality=int(args.get("quality") or 50))
     payload = buf.getvalue()
     return {"jpeg": base64.b64encode(payload).decode(),
             "hash": h, "monitor": idx, "monitors": monitors,
