@@ -29,6 +29,19 @@ export async function apiFetch<T>(
   accessToken: string,
   init: RequestInit = {},
 ): Promise<T> {
+  const res = await apiResponse(path, accessToken, init);
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+/** Same failover + error handling as apiFetch, but hands back the raw
+ *  Response — for binary bodies (live screen frames). */
+export async function apiResponse(
+  path: string,
+  accessToken: string,
+  init: RequestInit = {},
+): Promise<Response> {
   const base = activeUrl();
   let res: Response;
   try {
@@ -59,9 +72,7 @@ export async function apiFetch<T>(
         ?? `The request could not be completed (HTTP ${res.status}).`,
     );
   }
-  if (res.status === 204) return undefined as T;
-  const text = await res.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+  return res;
 }
 
 export { API_URL, API_URL_BACKUP, activeUrl };

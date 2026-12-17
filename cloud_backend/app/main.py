@@ -75,6 +75,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # binary screen frames carry their metadata in this header
+    expose_headers=["X-Frame-Meta"],
 )
 
 app.include_router(health.router)

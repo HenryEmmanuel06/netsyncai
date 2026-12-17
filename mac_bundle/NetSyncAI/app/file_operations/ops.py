@@ -860,7 +860,9 @@ def _grab_frame_inner(args: dict) -> dict:
             origin = (ctypes.windll.user32.GetSystemMetrics(76),
                       ctypes.windll.user32.GetSystemMetrics(77))
         cursor_pos = _draw_cursor(im, origin)
-    small = im.resize((96, 54), Image.BILINEAR)
+    # reduce() is an integer box-average, ~4x cheaper than resize(), and
+    # still catches a single typed character (it shifts a block's average)
+    small = im.reduce(max(1, im.width // 120))
     key = small.tobytes() + (
         f"{cursor_pos[0]},{cursor_pos[1]}".encode() if cursor_pos else b"")
     h = hashlib.md5(key).hexdigest()
@@ -873,17 +875,22 @@ def _grab_frame_inner(args: dict) -> dict:
                 "monitor": idx, "monitors": monitors}
     max_w = int(args.get("max_width") or 1280)
     if im.width > max_w:
-        # BILINEAR + reducing_gap ≈ LANCZOS quality for screen content at a
-        # fraction of the CPU — the encode was a big slice of frame time
+        # BOX (area average) keeps text crisp on small downscales and is the
+        # cheapest smooth filter — resize was the biggest CPU slice
         im = im.resize(
             (max_w, max(1, round(im.height * max_w / im.width))),
-            Image.BILINEAR, reducing_gap=2.0)
+            Image.BOX)
     buf = io.BytesIO()
     # no optimize=True: it's a second Huffman pass for ~3% smaller files
     im.convert("RGB").save(buf, "JPEG",
                            quality=int(args.get("quality") or 50))
     payload = buf.getvalue()
-    return {"jpeg": base64.b64encode(payload).decode(),
+    # binary=True: the coordinator ships the bytes as a raw WebSocket frame
+    # instead of base64-in-JSON (-25% on the upload leg). Only set by
+    # backends that understand binary frames.
+    body = ({"jpeg_bytes": payload} if args.get("binary")
+            else {"jpeg": base64.b64encode(payload).decode()})
+    return {**body,
             "hash": h, "monitor": idx, "monitors": monitors,
             "width": im.width, "height": im.height,
             "size": len(payload)}

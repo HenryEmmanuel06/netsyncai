@@ -105,6 +105,14 @@ async def _run_command(ctx, env: Envelope, send) -> None:
         log.exception("command %s failed", cmd.tool)
         payload = {"task_id": cmd.task_id, "step_id": cmd.step_id,
                    "ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    res = payload.get("result")
+    if isinstance(res, dict) and isinstance(res.get("jpeg_bytes"), bytes):
+        # binary frame: b"NSB1" + 4-byte header length + JSON payload + raw
+        # bytes — skips base64 (+33%) on the agent's upload link
+        blob = res.pop("jpeg_bytes")
+        head = json.dumps(payload).encode()
+        await send(b"NSB1" + len(head).to_bytes(4, "big") + head + blob)
+        return
     await send(Envelope(type=MessageType.COMMAND_RESULT, payload=payload).model_dump_json())
 
 

@@ -42,6 +42,20 @@ def _env(msg_type: MessageType, payload: dict) -> str:
     return Envelope(type=msg_type, payload=payload).model_dump_json()
 
 
+def _resolve_binary(data: bytes) -> None:
+    """Binary command result: b"NSB1" + 4-byte header length + JSON
+    payload + raw bytes (screen frames skip base64 this way). The bytes
+    land in result["jpeg_bytes"]."""
+    if len(data) < 8 or data[:4] != b"NSB1":
+        log.warning("dropping unknown binary frame (%d bytes)", len(data))
+        return
+    n = int.from_bytes(data[4:8], "big")
+    payload = json.loads(data[8:8 + n])
+    if isinstance(payload.get("result"), dict):
+        payload["result"]["jpeg_bytes"] = data[8 + n:]
+    dispatcher.resolve(payload.get("step_id", ""), payload)
+
+
 async def _reconcile_shares(store: DeviceStore, device: DeviceResponse) -> None:
     """On connect: drop cloud shares whose roots the agent no longer has.
 
@@ -161,7 +175,13 @@ async def agent_socket(
                 pass
 
         while True:
-            raw = await ws.receive_text()
+            msg = await ws.receive()
+            if msg["type"] == "websocket.disconnect":
+                raise WebSocketDisconnect(msg.get("code", 1000))
+            if msg.get("bytes") is not None:
+                _resolve_binary(msg["bytes"])
+                continue
+            raw = msg["text"]
             env = Envelope.model_validate_json(raw)
             if env.type is MessageType.PING:
                 await ws.send_text(_env(MessageType.PONG, {}))

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Camera, MonitorOff, MonitorPlay, Pause, PictureInPicture2, Play, Square, X } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, apiResponse } from "@/lib/api";
 import { ConfirmDialog, Dropdown, Modal, Spinner } from "@/components/ui";
 import type { Device } from "@/types";
 
@@ -73,6 +73,11 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   const [recording, setRecording] = useState(false);
   const [recSec, setRecSec] = useState(0);
   const hashRef = useRef("");
+  /** current frame's blob: URL — revoked when replaced or on unmount */
+  const urlRef = useRef<string | null>(null);
+  useEffect(() => () => {
+    if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+  }, []);
   const recRef = useRef<{
     ctx: CanvasRenderingContext2D;
     canvas: HTMLCanvasElement;
@@ -102,19 +107,35 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
       const my = ++seq;
       inflight++;
       try {
-        const r = await apiFetch<Frame>(
+        // format=bin: raw JPEG body + metadata header — ~25% fewer bytes
+        // than base64-in-JSON and no decode work on the main thread
+        const res = await apiResponse(
           `/api/v1/devices/${device.id}/screenshot`
-          + `?max_width=${resolution}&quality=${quality}`
+          + `?format=bin&max_width=${resolution}&quality=${quality}`
           + (sessionId ? `&session_id=${sessionId}` : "")
           + (monitor !== "all" ? `&monitor=${monitor}` : "")
           + (hashRef.current ? `&prev_hash=${hashRef.current}` : ""),
           token);
+        let r: Frame;
+        let blob: Blob | null = null;
+        const meta = res.headers.get("X-Frame-Meta");
+        if (meta) {
+          r = JSON.parse(meta);
+          if (res.status !== 204) blob = await res.blob();
+        } else {
+          r = await res.json();      // backend not redeployed yet — JSON frame
+        }
         if (dead || my < shown) return;   // stale — a newer frame already landed
         shown = my;
         if (r.hash) hashRef.current = r.hash;
         if (r.monitors) setMonitors(r.monitors);
-        if (!r.unchanged && r.jpeg) {
-          const src = `data:image/jpeg;base64,${r.jpeg}`;
+        const src = blob ? URL.createObjectURL(blob)
+          : !r.unchanged && r.jpeg ? `data:image/jpeg;base64,${r.jpeg}` : null;
+        if (src) {
+          // free the previous frame's blob once the new one has painted
+          const prev = urlRef.current;
+          urlRef.current = src.startsWith("blob:") ? src : null;
+          if (prev) setTimeout(() => URL.revokeObjectURL(prev), 2000);
           setFrame(src);
           if (pipImgRef.current) pipImgRef.current.src = src;
           drawFrame(src);            // recording canvas follows the stream

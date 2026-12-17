@@ -9,9 +9,11 @@ uploads stream base64 chunks over the agent's existing WSS connection
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import hashlib
 import inspect
+import json
 import logging
 import typing
 import uuid
@@ -131,13 +133,18 @@ async def screenshot(
     prev_hash: str = "",
     session_id: str = "",
     monitor: int | None = None,
+    format: str = "json",
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
     """One JPEG frame of the remote desktop for the live-view modal.
     Own devices work directly; a colleague's device requires an active
     consent session (the owner approved it — folder grants never imply
-    screen access). `prev_hash` skips the payload when nothing changed."""
+    screen access). `prev_hash` skips the payload when nothing changed.
+
+    format=bin returns the raw image/jpeg (204 when unchanged) with the
+    frame metadata in an X-Frame-Meta JSON header — no base64, no JSON
+    parse in the browser. Default JSON stays for older dashboards."""
     try:
         await store.get_device(auth.user_id, device_id)
         own = True
@@ -154,13 +161,30 @@ async def screenshot(
         "max_width": min(max(max_width, 320), 3840),
         "quality": min(max(quality, 10), 95),
         "prev_hash": prev_hash,
+        # raw WebSocket frame instead of base64 (older agents ignore it)
+        "binary": True,
         # marks the command as owner-issued — the colleague granted screen
         # access, not path access; the op itself touches no files
         "_owner_op": True,
     }
     if monitor is not None:
         args["monitor"] = monitor
-    return await dispatch(device_id, "screenshot", args, timeout=30)
+    res = await dispatch(device_id, "screenshot", args, timeout=30)
+    jpeg = res.pop("jpeg_bytes", None)
+    if jpeg is None and res.get("jpeg"):
+        jpeg = base64.b64decode(res.pop("jpeg"))
+    if format == "bin":
+        meta = {k: res.get(k) for k in
+                ("hash", "unchanged", "monitor", "monitors", "width", "height")}
+        headers = {"X-Frame-Meta": json.dumps(meta, separators=(",", ":")),
+                   "Cache-Control": "no-store"}
+        if jpeg is None:
+            return Response(status_code=204, headers=headers)
+        return Response(content=jpeg, media_type="image/jpeg", headers=headers)
+    if jpeg is not None:
+        res["jpeg"] = base64.b64encode(jpeg).decode()
+        res.setdefault("size", len(jpeg))
+    return res
 
 
 @router.get("/browse", response_model=BrowseResponse)
