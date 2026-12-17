@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, Eye, Folders, FolderSync, LayoutGrid, Monitor,
+  ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, Eye, Folders, FolderSync, LayoutGrid, Monitor, MonitorPlay,
   History, Settings, ShieldCheck, LogOut, Boxes, Search, HardDrive, Menu, Sparkles, X, Zap,
 } from "lucide-react";
 import { apiFetch, API_URL } from "@/lib/api";
@@ -174,13 +174,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     id: string; status: string; kind?: string;
     viewer_id: string; owner_id: string;
     viewer_email?: string; owner_email?: string;
-    device_id: string; device_name?: string;
+    device_id: string; device_name?: string; expires_at?: string | null;
   }[]>([]);
   // an accepted owner-offer opens the global viewer right from the shell
   const [watching, setWatching] = useState<{
     deviceId: string; name: string; sessionId: string;
   } | null>(null);
   const [confirmWatchedEnd, setConfirmWatchedEnd] = useState<string | null>(null);
+  const [confirmViewEnd, setConfirmViewEnd] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -260,6 +261,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         && s.viewer_id === auth.userId);
   const scrWatched = scrSess.filter(
     (s) => s.status === "active" && s.owner_id === auth.userId);
+  // sessions where I'm the one watching — kept reachable after the viewer
+  // closes (skip expired rows the server hasn't swept yet)
+  const scrViewing = scrSess.filter(
+    (s) => s.status === "active" && s.viewer_id === auth.userId
+        && s.owner_id !== auth.userId
+        && (!s.expires_at || new Date(s.expires_at).getTime() > Date.now()));
 
   async function respondScreen(id: string, approve: boolean) {
     const sess = scrSess.find((x) => x.id === id);
@@ -487,28 +494,76 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
         <ClipboardFab />
 
-        {/* floating watched card — always visible while someone views a
-            screen on one of my devices; End goes through a confirmation */}
-        {scrWatched.length > 0 && (
-          <div className="fixed bottom-5 right-5 z-40 flex w-72 items-center gap-3 rounded-xl border border-[rgba(248,113,113,0.4)] bg-[var(--color-surface-2)] p-3 shadow-[0_18px_48px_-10px_rgba(0,0,0,0.55)]">
-            <span className="relative flex h-2.5 w-2.5 shrink-0">
-              <span className="absolute inset-0 animate-ping rounded-full bg-[var(--color-danger)] opacity-50" />
-              <span className="relative h-2.5 w-2.5 rounded-full bg-[var(--color-danger)]" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-medium">
-                {scrWatched[0].viewer_email ?? "A colleague"} is watching
-              </p>
-              <p className="truncate text-[11px] text-[var(--color-text-dim)]">
-                {scrWatched[0].device_name ?? "your screen"}
-                {scrWatched.length > 1 ? ` +${scrWatched.length - 1} more` : ""}
-              </p>
-            </div>
-            <button className="btn btn-danger !px-2.5 !py-1 text-xs"
-              onClick={() => setConfirmWatchedEnd(scrWatched[0].id)}>
-              End
-            </button>
+        {/* live-session cards, stacked above the clipboard button:
+            - "you're viewing X" — the way back into a screen after closing
+              the viewer (a colleague with no shared folder has no other
+              entry point on the Files page)
+            - "X is watching you" — End goes through a confirmation */}
+        {(scrViewing.length > 0 || scrWatched.length > 0) && (
+          <div className="fixed bottom-20 right-4 z-40 flex w-[min(18rem,calc(100vw-2rem))] flex-col gap-2 sm:right-6">
+            {scrViewing.map((s) => (
+              <div key={s.id}
+                className="flex items-center gap-3 rounded-xl border border-[rgba(139,92,246,0.45)] bg-[var(--color-surface-2)] p-3 shadow-[0_18px_48px_-10px_rgba(0,0,0,0.55)]">
+                <MonitorPlay size={16} className="shrink-0 text-[var(--color-accent)]" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium">
+                    Viewing {s.device_name ?? "a screen"}
+                  </p>
+                  <p className="truncate text-[11px] text-[var(--color-text-dim)]">
+                    {watching?.sessionId === s.id ? "open now" : "session still live"}
+                  </p>
+                </div>
+                {watching?.sessionId !== s.id && (
+                  <button className="btn btn-primary !px-2.5 !py-1 text-xs"
+                    onClick={() => setWatching({
+                      deviceId: s.device_id,
+                      name: s.device_name ?? "remote screen",
+                      sessionId: s.id })}>
+                    Open
+                  </button>
+                )}
+                <button className="btn btn-ghost !px-2.5 !py-1 text-xs"
+                  title="End this session"
+                  onClick={() => setConfirmViewEnd(s.id)}>
+                  End
+                </button>
+              </div>
+            ))}
+            {scrWatched.length > 0 && (
+              <div className="flex items-center gap-3 rounded-xl border border-[rgba(248,113,113,0.4)] bg-[var(--color-surface-2)] p-3 shadow-[0_18px_48px_-10px_rgba(0,0,0,0.55)]">
+                <span className="relative flex h-2.5 w-2.5 shrink-0">
+                  <span className="absolute inset-0 animate-ping rounded-full bg-[var(--color-danger)] opacity-50" />
+                  <span className="relative h-2.5 w-2.5 rounded-full bg-[var(--color-danger)]" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium">
+                    {scrWatched[0].viewer_email ?? "A colleague"} is watching
+                  </p>
+                  <p className="truncate text-[11px] text-[var(--color-text-dim)]">
+                    {scrWatched[0].device_name ?? "your screen"}
+                    {scrWatched.length > 1 ? ` +${scrWatched.length - 1} more` : ""}
+                  </p>
+                </div>
+                <button className="btn btn-danger !px-2.5 !py-1 text-xs"
+                  onClick={() => setConfirmWatchedEnd(scrWatched[0].id)}>
+                  End
+                </button>
+              </div>
+            )}
           </div>
+        )}
+        {confirmViewEnd && (
+          <ConfirmDialog
+            title="End this screen session?"
+            body={`You'll stop viewing ${scrViewing.find((s) => s.id === confirmViewEnd)?.device_name ?? "this screen"} — seeing it again will need a new request.`}
+            confirmLabel="End session" danger
+            onConfirm={() => {
+              const id = confirmViewEnd;
+              setConfirmViewEnd(null);
+              if (watching?.sessionId === id) setWatching(null);
+              endWatched(id);
+            }}
+            onCancel={() => setConfirmViewEnd(null)} />
         )}
         {confirmWatchedEnd && (
           <ConfirmDialog
