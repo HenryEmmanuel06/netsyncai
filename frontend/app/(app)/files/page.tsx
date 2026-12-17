@@ -474,8 +474,13 @@ function FilesInner() {
       const r = await apiFetch<{ session: { id: string; status: string } }>(
         `/api/v1/devices/${deviceId}/screen-request`, token,
         { method: "POST" });
-      setWatchReq({ sessionId: r.session.id, deviceId, name,
-                    status: r.session.status });
+      // a still-active consent from before rejoins instantly — no modal
+      if (r.session.status === "active") {
+        setWatching({ deviceId, name, sessionId: r.session.id });
+      } else {
+        setWatchReq({ sessionId: r.session.id, deviceId, name,
+                      status: r.session.status });
+      }
     } catch (e) {
       setWatchReq({ sessionId: "", deviceId, name, status: "error",
                     error: e instanceof Error ? e.message : "request failed" });
@@ -505,13 +510,6 @@ function FilesInner() {
     return () => { dead = true; clearInterval(t); };
   }, [watchReq?.sessionId, watchReq?.status, watchReq?.deviceId,
       watchReq?.name, token]);
-
-  async function endWatchSession(sessionId: string) {
-    try {
-      await apiFetch(`/api/v1/screen-sessions/${sessionId}`, token!, {
-        method: "DELETE" });
-    } catch { /* session may already be finished */ }
-  }
 
   async function doDelete() {
     if (!picker || !deleting) return;
@@ -2082,7 +2080,6 @@ function FilesInner() {
           device={{ id: watching.deviceId, name: watching.name } as Device}
           token={token}
           sessionId={watching.sessionId}
-          onSessionEnd={endWatchSession}
           onClose={() => setWatching(null)} />
       )}
       {mkdirOpen && (

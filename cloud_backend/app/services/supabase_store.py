@@ -1470,12 +1470,27 @@ class SupabaseDeviceStore:
 
     async def request_screen_session(
         self, viewer_id: str, viewer_email: str | None,
-        owner_id: str, device_id: str, device_name: str) -> dict:
-        # dedupe — a second click rejoins the pending request
+        owner_id: str, device_id: str, device_name: str,
+        kind: str = "request") -> dict:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        # a live session for this pair+device is reusable — rejoin instead
+        # of re-asking; a pending one just gets re-polled
         r = await self._client.get(
             "/screen_sessions",
             params={"viewer_id": f"eq.{viewer_id}",
                     "device_id": f"eq.{device_id}",
+                    "status": "eq.active",
+                    "or": f"(expires_at.is.null,expires_at.gt.{now})"},
+        )
+        r.raise_for_status()
+        if r.json():
+            return r.json()[0]
+        r = await self._client.get(
+            "/screen_sessions",
+            params={"viewer_id": f"eq.{viewer_id}",
+                    "device_id": f"eq.{device_id}",
+                    "kind": f"eq.{kind}",
                     "status": "eq.pending"},
         )
         r.raise_for_status()
@@ -1485,7 +1500,7 @@ class SupabaseDeviceStore:
             "/screen_sessions",
             json={"viewer_id": viewer_id, "viewer_email": viewer_email,
                   "owner_id": owner_id, "device_id": device_id,
-                  "device_name": device_name},
+                  "device_name": device_name, "kind": kind},
         )
         r.raise_for_status()
         return r.json()[0]
@@ -1508,9 +1523,17 @@ class SupabaseDeviceStore:
         return r.json()
 
     async def respond_screen_session(
-        self, owner_id: str, session_id: str, approve: bool,
+        self, user_id: str, session_id: str, approve: bool,
         ttl_s: float) -> bool:
         from datetime import datetime, timedelta, timezone
+        s = await self.get_screen_session(session_id)
+        if not s or s["status"] != "pending":
+            return False
+        # consent comes from the side that did NOT initiate: requests get
+        # answered by the owner, offers by the intended viewer
+        consenter = s["owner_id"] if s.get("kind") != "offer" else s["viewer_id"]
+        if consenter != user_id:
+            return False
         now = datetime.now(timezone.utc)
         body: dict = {"responded_at": now.isoformat()}
         if approve:
@@ -1520,8 +1543,7 @@ class SupabaseDeviceStore:
             body["status"] = "denied"
         r = await self._client.patch(
             "/screen_sessions",
-            params={"id": f"eq.{session_id}", "owner_id": f"eq.{owner_id}",
-                    "status": "eq.pending"},
+            params={"id": f"eq.{session_id}", "status": "eq.pending"},
             headers={"Prefer": "return=representation"}, json=body,
         )
         r.raise_for_status()

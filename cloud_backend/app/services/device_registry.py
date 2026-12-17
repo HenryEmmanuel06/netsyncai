@@ -267,11 +267,12 @@ class DeviceStore(Protocol):
     # ── screen-share consent sessions ────────────────────────────────────
     async def request_screen_session(
         self, viewer_id: str, viewer_email: str | None,
-        owner_id: str, device_id: str, device_name: str) -> dict: ...
+        owner_id: str, device_id: str, device_name: str,
+        kind: str = "request") -> dict: ...
     async def get_screen_session(self, session_id: str) -> dict | None: ...
     async def list_screen_sessions(self, user_id: str) -> list[dict]: ...
     async def respond_screen_session(
-        self, owner_id: str, session_id: str, approve: bool,
+        self, user_id: str, session_id: str, approve: bool,
         ttl_s: float) -> bool: ...
     async def end_screen_session(
         self, session_id: str, by_owner: bool) -> bool: ...
@@ -1214,14 +1215,24 @@ class InMemoryDeviceStore:
 
     async def request_screen_session(
         self, viewer_id: str, viewer_email: str | None,
-        owner_id: str, device_id: str, device_name: str) -> dict:
+        owner_id: str, device_id: str, device_name: str,
+        kind: str = "request") -> dict:
+        # a live session for this pair+device is reusable — the viewer
+        # rejoins instead of re-asking; a pending one just gets re-polled
         for s in self._scr().values():
             if (s["viewer_id"] == viewer_id and s["device_id"] == device_id
-                    and s["status"] == "pending"):
-                return s   # dedupe — a second click rejoins the same request
+                    and s["status"] == "active"
+                    and (s["expires_at"] is None
+                         or s["expires_at"] > time.time())):
+                return s
+        for s in self._scr().values():
+            if (s["viewer_id"] == viewer_id and s["device_id"] == device_id
+                    and s["status"] == "pending" and s["kind"] == kind):
+                return s
         row = {"id": str(uuid.uuid4()), "viewer_id": viewer_id,
                "viewer_email": viewer_email, "owner_id": owner_id,
                "device_id": device_id, "device_name": device_name,
+               "kind": kind,
                "status": "pending", "created_at": time.time(),
                "responded_at": None, "expires_at": None, "ended_at": None}
         self._scr()[row["id"]] = row
@@ -1236,10 +1247,15 @@ class InMemoryDeviceStore:
                 and s["status"] in ("pending", "active")]
 
     async def respond_screen_session(
-        self, owner_id: str, session_id: str, approve: bool,
+        self, user_id: str, session_id: str, approve: bool,
         ttl_s: float) -> bool:
         s = self._scr().get(session_id)
-        if not s or s["owner_id"] != owner_id or s["status"] != "pending":
+        if not s or s["status"] != "pending":
+            return False
+        # consent comes from the side that did NOT initiate: requests get
+        # answered by the owner, offers by the intended viewer
+        consenter = s["owner_id"] if s.get("kind") != "offer" else s["viewer_id"]
+        if consenter != user_id:
             return False
         s["responded_at"] = time.time()
         if approve:

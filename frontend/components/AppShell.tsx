@@ -10,7 +10,8 @@ import {
 import { apiFetch, API_URL } from "@/lib/api";
 import { useAuth, type Auth } from "@/lib/useAuth";
 import { basename, formatBytes, initials } from "@/lib/format";
-import { FolderArt, Modal, StatusDot } from "@/components/ui";
+import { ConfirmDialog, FolderArt, Modal, StatusDot } from "@/components/ui";
+import { ScreenViewer } from "@/components/ScreenViewer";
 import { ClipboardFab } from "@/components/ClipboardFab";
 import { TransferProvider } from "@/components/TransferCenter";
 import type { Device, SharedFolder } from "@/types";
@@ -170,9 +171,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // screen-share consent — pending requests aimed at me + live sessions
   // someone is watching on my devices
   const [scrSess, setScrSess] = useState<{
-    id: string; status: string; viewer_id: string; owner_id: string;
-    viewer_email?: string; device_id: string; device_name?: string;
+    id: string; status: string; kind?: string;
+    viewer_id: string; owner_id: string;
+    viewer_email?: string; owner_email?: string;
+    device_id: string; device_name?: string;
   }[]>([]);
+  // an accepted owner-offer opens the global viewer right from the shell
+  const [watching, setWatching] = useState<{
+    deviceId: string; name: string; sessionId: string;
+  } | null>(null);
+  const [confirmWatchedEnd, setConfirmWatchedEnd] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -202,17 +210,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => { alive = false; clearInterval(t); };
   }, [auth.token]);
 
-  // screen-share consent — requests aimed at my devices + sessions where
-  // someone is currently watching one of my screens
+  // screen-share consent — requests aimed at my devices, offers aimed at
+  // me, and sessions where someone is currently watching my screens
   const scrPending = scrSess.filter(
-    (s) => s.status === "pending" && s.owner_id === auth.userId);
+    (s) => s.status === "pending" && s.kind !== "offer"
+        && s.owner_id === auth.userId);
+  const scrOffers = scrSess.filter(
+    (s) => s.status === "pending" && s.kind === "offer"
+        && s.viewer_id === auth.userId);
   const scrWatched = scrSess.filter(
     (s) => s.status === "active" && s.owner_id === auth.userId);
 
   async function respondScreen(id: string, approve: boolean) {
+    const sess = scrSess.find((x) => x.id === id);
     try {
       await apiFetch(`/api/v1/screen-sessions/${id}/respond`, auth.token!, {
         method: "POST", body: JSON.stringify({ approve }) });
+      // accepted an owner's offer → the stream opens right here
+      if (approve && sess?.kind === "offer") {
+        setWatching({ deviceId: sess.device_id,
+                      name: sess.device_name ?? "remote screen",
+                      sessionId: sess.id });
+      }
     } catch { /* already resolved */ }
     setScrSess((xs) => xs.filter((x) => x.id !== id));
   }
@@ -397,14 +416,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span className="truncate font-medium">{current?.label ?? "NetSync AI"}</span>
           </div>
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            {scrWatched.length > 0 && (
-              <button
-                onClick={() => endWatched(scrWatched[0].id)}
-                title={`${scrWatched[0].viewer_email ?? "A colleague"} is watching ${scrWatched[0].device_name ?? "your screen"} — click to stop`}
-                className="flex items-center gap-1.5 rounded-full border border-[rgba(248,113,113,0.45)] bg-[rgba(248,113,113,0.12)] px-3 py-1 text-[11px] font-medium text-[var(--color-danger)]">
-                <Eye size={12} className="animate-pulse" /> watched · stop
-              </button>
-            )}
             <BackendBadge />
             <div className="relative" ref={menuRef}>
               <button onClick={() => setMenuOpen((o) => !o)}
@@ -435,6 +446,72 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="mx-auto flex min-h-full w-full max-w-[1400px] flex-col p-4 sm:p-6 lg:p-8">{children}</div>
         </main>
         <ClipboardFab />
+
+        {/* floating watched card — always visible while someone views a
+            screen on one of my devices; End goes through a confirmation */}
+        {scrWatched.length > 0 && (
+          <div className="fixed bottom-5 right-5 z-40 flex w-72 items-center gap-3 rounded-xl border border-[rgba(248,113,113,0.4)] bg-[var(--color-surface-2)] p-3 shadow-[0_18px_48px_-10px_rgba(0,0,0,0.55)]">
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              <span className="absolute inset-0 animate-ping rounded-full bg-[var(--color-danger)] opacity-50" />
+              <span className="relative h-2.5 w-2.5 rounded-full bg-[var(--color-danger)]" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-medium">
+                {scrWatched[0].viewer_email ?? "A colleague"} is watching
+              </p>
+              <p className="truncate text-[11px] text-[var(--color-text-dim)]">
+                {scrWatched[0].device_name ?? "your screen"}
+                {scrWatched.length > 1 ? ` +${scrWatched.length - 1} more` : ""}
+              </p>
+            </div>
+            <button className="btn btn-danger !px-2.5 !py-1 text-xs"
+              onClick={() => setConfirmWatchedEnd(scrWatched[0].id)}>
+              End
+            </button>
+          </div>
+        )}
+        {confirmWatchedEnd && (
+          <ConfirmDialog
+            title="Stop screen sharing?"
+            body={`${scrWatched.find((s) => s.id === confirmWatchedEnd)?.viewer_email ?? "They"} will immediately lose the live view and would have to ask again.`}
+            confirmLabel="Stop sharing" danger
+            onConfirm={() => { endWatched(confirmWatchedEnd); setConfirmWatchedEnd(null); }}
+            onCancel={() => setConfirmWatchedEnd(null)} />
+        )}
+
+        {/* owner offered their screen — I get the consent modal instead */}
+        {scrOffers.length > 0 && (
+          <Modal title="Screen-share offer"
+            onClose={() => respondScreen(scrOffers[0].id, false)}>
+            <p className="text-sm">
+              <span className="font-medium">{scrOffers[0].device_name ?? "A colleague"}</span>
+              {" is offering to show you their screen."}
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--color-text-dim)]">
+              Live view only — you can't control anything. The share runs for
+              up to 60 minutes and either of you can end it anytime.
+            </p>
+            <div className="mt-4 flex gap-2">
+              <button className="btn btn-ghost flex-1"
+                onClick={() => respondScreen(scrOffers[0].id, false)}>
+                Decline
+              </button>
+              <button className="btn btn-primary flex-1"
+                onClick={() => respondScreen(scrOffers[0].id, true)}>
+                <Eye size={14} /> Watch
+              </button>
+            </div>
+          </Modal>
+        )}
+
+        {watching && auth.token && (
+          <ScreenViewer
+            device={{ id: watching.deviceId, name: watching.name } as Device}
+            token={auth.token}
+            sessionId={watching.sessionId}
+            onClose={() => setWatching(null)} />
+        )}
+
         {scrPending.length > 0 && auth.token && (
           <Modal title="Screen-share request"
             onClose={() => respondScreen(scrPending[0].id, false)}>

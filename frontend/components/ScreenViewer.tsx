@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { MonitorPlay, Pause, Play, X } from "lucide-react";
+import { MonitorOff, MonitorPlay, Pause, Play, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
-import { Dropdown, Spinner } from "@/components/ui";
-import { formatBytes } from "@/lib/format";
+import { ConfirmDialog, Dropdown, Spinner } from "@/components/ui";
 import type { Device } from "@/types";
 
 interface Frame {
@@ -26,22 +25,26 @@ const QUALITY_OPTS = [
 
 /** Live screen view — polls one JPEG frame per tick. Each request carries
  * the previous frame's hash so an idle desktop returns ~200 bytes instead
- * of a whole image; the counter shows the real bandwidth cost as it runs. */
-export function ScreenViewer({ device, token, onClose, sessionId, onSessionEnd }: {
+ * of a whole image.
+ *
+ * Closing the overlay only stops watching — the consent session stays
+ * alive until it expires (60min), the owner revokes, or you press
+ * "End session", so re-opening never re-asks for consent.
+ */
+export function ScreenViewer({ device, token, onClose, sessionId }: {
   device: Device; token: string; onClose: () => void;
   /** colleague consent session — attached to every frame request */
   sessionId?: string;
-  /** viewer closed while a consent session was active → end it server-side */
-  onSessionEnd?: (sessionId: string) => void;
 }) {
   const [frame, setFrame] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  /** the other side ended/revoked — terminal, show the farewell card */
+  const [ended, setEnded] = useState(false);
   const [paused, setPaused] = useState(false);
   const [fps, setFps] = useState("1");
   const [quality, setQuality] = useState("50");
-  const [downloaded, setDownloaded] = useState(0);
+  const [confirmEnd, setConfirmEnd] = useState(false);
   const hashRef = useRef("");
-  const bytesRef = useRef(0);
 
   useEffect(() => {
     let dead = false;
@@ -57,24 +60,27 @@ export function ScreenViewer({ device, token, onClose, sessionId, onSessionEnd }
           token);
         if (dead) return;
         if (r.hash) hashRef.current = r.hash;
-        if (!r.unchanged && r.jpeg) {
+        if (!r.unchanged && r.jpeg)
           setFrame(`data:image/jpeg;base64,${r.jpeg}`);
-          bytesRef.current += r.size ?? r.jpeg.length;
-          setDownloaded(bytesRef.current);
-        }
         setErr(null);
       } catch (e) {
-        if (!dead)
-          setErr(e instanceof Error ? e.message : "stream failed");
+        if (dead) return;
+        const msg = e instanceof Error ? e.message : "stream failed";
+        // a "not found"/no-session answer is terminal — the share is gone
+        // (ended, revoked, expired or the device was removed), not a blip
+        if (msg.includes("screen-share session") || msg.includes("not found"))
+          setEnded(true);
+        else
+          setErr(msg);
       }
       if (!dead)
         timer = setTimeout(
           loop,
           Math.max(200, 1000 / Number(fps) - (Date.now() - t0)));
     };
-    if (!paused) void loop();
+    if (!paused && !ended) void loop();
     return () => { dead = true; if (timer) clearTimeout(timer); };
-  }, [device.id, token, fps, quality, paused, sessionId]);
+  }, [device.id, token, fps, quality, paused, sessionId, ended]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
@@ -82,13 +88,22 @@ export function ScreenViewer({ device, token, onClose, sessionId, onSessionEnd }
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  /** just leave — the session keeps living; only "End session" kills it */
   function close() {
-    if (sessionId) onSessionEnd?.(sessionId);
     onClose();
   }
 
-  // full-viewport overlay — a remote desktop deserves the whole screen,
-  // especially on phones where a modal would be stamp-sized
+  async function endSession() {
+    setConfirmEnd(false);
+    if (!sessionId) return close();
+    try {
+      await apiFetch(`/api/v1/screen-sessions/${sessionId}`, token, {
+        method: "DELETE" });
+    } catch { /* already finished */ }
+    close();
+  }
+
+  // full-viewport overlay — a remote desktop deserves the whole screen
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black">
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 sm:px-4">
@@ -99,29 +114,52 @@ export function ScreenViewer({ device, token, onClose, sessionId, onSessionEnd }
         </span>
         <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
           <span className={`h-2 w-2 shrink-0 rounded-full ${
-            paused ? "bg-[var(--color-warn)]"
+            ended ? "bg-[var(--color-text-faint)]"
+            : paused ? "bg-[var(--color-warn)]"
             : err ? "bg-[var(--color-danger)]"
             : "bg-[var(--color-online)]"}`} />
-          <span className="hidden text-xs text-[var(--color-text-dim)] sm:inline">
-            {paused ? "paused" : err ? "reconnecting…" : `live · ${formatBytes(downloaded)}`}
-          </span>
-          <Dropdown className="w-24 sm:w-28" value={fps} onChange={setFps}
-            options={SPEED_OPTS} />
-          <Dropdown className="w-28 sm:w-36" value={quality} onChange={setQuality}
-            options={QUALITY_OPTS} />
-          <button className="icon-btn" title={paused ? "Resume" : "Pause"}
-            onClick={() => setPaused((p) => !p)}>
-            {paused ? <Play size={15} /> : <Pause size={15} />}
-          </button>
-          <button className="icon-btn" title="Close (Esc)" onClick={close}>
+          {!ended && (
+            <>
+              <Dropdown className="w-24 sm:w-28" value={fps} onChange={setFps}
+                options={SPEED_OPTS} />
+              <Dropdown className="w-28 sm:w-36" value={quality} onChange={setQuality}
+                options={QUALITY_OPTS} />
+              <button className="icon-btn" title={paused ? "Resume" : "Pause"}
+                onClick={() => setPaused((p) => !p)}>
+                {paused ? <Play size={15} /> : <Pause size={15} />}
+              </button>
+            </>
+          )}
+          {sessionId && !ended && (
+            <button
+              className="icon-btn !text-[var(--color-danger)]"
+              title="End session — stops the share for both of you"
+              onClick={() => setConfirmEnd(true)}>
+              <MonitorOff size={15} />
+            </button>
+          )}
+          <button className="icon-btn" title="Leave view (Esc)" onClick={close}>
             <X size={16} />
           </button>
         </div>
       </div>
 
-      {/* the frame owns every free pixel; object-contain keeps aspect */}
       <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
-        {frame ? (
+        {ended ? (
+          <div className="fade-up flex max-w-sm flex-col items-center gap-4 px-6 text-center">
+            <MonitorOff size={34} className="text-[var(--color-text-dim)]" />
+            <div>
+              <p className="text-sm font-medium text-[var(--color-text)]">
+                The session ended
+              </p>
+              <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-text-dim)]">
+                {device.name} stopped sharing (or the consent window expired).
+                Ask again whenever you need another look.
+              </p>
+            </div>
+            <button className="btn btn-primary" onClick={close}>Close</button>
+          </div>
+        ) : frame ? (
           <img src={frame} alt={`${device.name} screen`}
             className="h-full w-full object-contain" />
         ) : (
@@ -139,24 +177,31 @@ export function ScreenViewer({ device, token, onClose, sessionId, onSessionEnd }
             )}
           </div>
         )}
-        {frame && err && (
+        {frame && err && !ended && (
           <div className="absolute inset-x-0 bottom-0 bg-[rgba(0,0,0,0.65)] px-3 py-1.5 text-center text-[11px] text-[var(--color-warn)] backdrop-blur">
             {err} — showing the last frame
           </div>
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-3 border-t border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 sm:px-4">
-        <p className="min-w-0 truncate text-[11px] text-[var(--color-text-faint)]">
+      <div className="border-t border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 sm:px-4">
+        <p className="truncate text-[11px] text-[var(--color-text-faint)]">
           view only · nothing is controlled
           <span className="hidden sm:inline">
             {" "}· idle frames are skipped so a still screen costs almost nothing
+            {" "}· closing just leaves; End session stops the share
           </span>
         </p>
-        <p className="shrink-0 text-[11px] tabular-nums text-[var(--color-text-faint)]">
-          {formatBytes(downloaded)}
-        </p>
       </div>
+
+      {confirmEnd && (
+        <ConfirmDialog
+          title={`End screen share with ${device.name}?`}
+          body="Both sides stop seeing this session — a new look needs their consent again."
+          confirmLabel="End session" danger
+          onConfirm={endSession}
+          onCancel={() => setConfirmEnd(false)} />
+      )}
     </div>
   );
 }

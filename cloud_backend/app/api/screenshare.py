@@ -30,6 +30,46 @@ class RespondRequest(BaseModel):
     approve: bool
 
 
+class OfferRequest(BaseModel):
+    viewer: str          # email / user id / @handle of the colleague
+
+
+@router.post("/devices/{device_id}/screen-offer")
+async def offer_screen(
+    device_id: str,
+    body: OfferRequest,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    """Owner pushes their screen to a colleague — the colleague consents,
+    then watches. Gated on real sharing: the viewer must already have a
+    grant on some folder of this device."""
+    try:
+        dev = await store.get_device(auth.user_id, device_id)
+    except DeviceNotFound:
+        raise http_404("device not found")
+    viewer_id = await store.resolve_user(body.viewer.strip())
+    if viewer_id is None:
+        raise http_422(f"cannot resolve user '{body.viewer}'")
+    if viewer_id == auth.user_id:
+        raise http_409("that's you — just open the screen directly")
+    shares = [s for s in await store.list_shares_owned(auth.user_id)
+              if s["device_id"] == device_id]
+    allowed = set()
+    for s in shares:
+        for g in await store.list_grants(s["id"]):
+            allowed.add(g["subject_user_id"])
+    if viewer_id not in allowed:
+        raise http_409(
+            "no shared-folder access — share a folder with them first")
+    await store.expire_screen_sessions(PENDING_TTL_S)
+    sess = await store.request_screen_session(
+        viewer_id,
+        body.viewer if "@" in body.viewer else None,
+        auth.user_id, dev.id, dev.name, kind="offer")
+    return {"session": sess}
+
+
 @router.post("/devices/{device_id}/screen-request")
 async def request_screen(
     device_id: str,

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft, Check, ChevronRight, Copy, Download, Folder,
   FolderPlus, HardDrive, Laptop, Monitor, MonitorPlay, Plus, RefreshCcw, Search,
-  ShieldCheck, Trash2,
+  Share2, ShieldCheck, Trash2,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
@@ -418,12 +418,70 @@ function FolderManager({ device, token, onClose }: {
   );
 }
 
+function OfferScreenModal({ device, token, onClose }: {
+  device: Device; token: string; onClose: () => void;
+}) {
+  const [who, setWho] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+
+  async function offer() {
+    if (!who.trim()) return;
+    setBusy(true); setErr(null);
+    try {
+      await apiFetch(`/api/v1/devices/${device.id}/screen-offer`, token, {
+        method: "POST",
+        body: JSON.stringify({ viewer: who.trim() }),
+      });
+      setSent(true);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "failed");
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <Modal title={`Share ${device.name}'s screen`} onClose={onClose}>
+      {sent ? (
+        <div className="py-5 text-center">
+          <Check size={26} className="mx-auto text-[var(--color-online)]" />
+          <p className="mt-3 text-sm">Offer sent to {who.trim()}</p>
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-text-dim)]">
+            They'll see an accept prompt in their dashboard — your screen
+            goes live to them the moment they agree.
+          </p>
+          <button className="btn btn-primary mt-4" onClick={onClose}>Done</button>
+        </div>
+      ) : (
+        <>
+          <p className="mb-3 text-xs leading-relaxed text-[var(--color-text-dim)]">
+            Offer your screen to a colleague who already has access to one of
+            your shared folders. They consent once, then watch for up to an
+            hour — you can stop it anytime.
+          </p>
+          <div className="flex gap-2">
+            <input className="input flex-1" placeholder="colleague@company.com"
+              value={who} onChange={(e) => setWho(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && offer()} />
+            <button className="btn btn-primary" onClick={offer}
+              disabled={busy || !who.trim()}>
+              {busy ? <Spinner size={14} /> : <MonitorPlay size={14} />} Offer
+            </button>
+          </div>
+          {err && <p className="mt-2 text-xs text-[var(--color-danger)]">{err}</p>}
+        </>
+      )}
+    </Modal>
+  );
+}
+
 export default function DevicesPage() {
   const { token } = useAuth();
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [pairOpen, setPairOpen] = useState(false);
   const [manage, setManage] = useState<Device | null>(null);
   const [watching, setWatching] = useState<Device | null>(null);
+  const [offerFor, setOfferFor] = useState<Device | null>(null);
   const [revoking, setRevoking] = useState<Device | null>(null);
 
   const load = useCallback(async () => {
@@ -529,6 +587,11 @@ export default function DevicesPage() {
                     title={!on ? "Computer is offline" : "Watch this computer's screen live"}>
                     <MonitorPlay size={14} /> Screen
                   </button>
+                  <button className="btn btn-ghost !px-2.5 !py-1.5 text-[13px] disabled:opacity-50"
+                    disabled={!on} onClick={() => setOfferFor(d)}
+                    title={!on ? "Computer is offline" : "Offer your screen to a colleague"}>
+                    <Share2 size={14} /> Share
+                  </button>
                   <button title="Remove device" aria-label="Remove device" onClick={() => setRevoking(d)}
                     className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-[var(--color-text-dim)] transition-colors hover:bg-[rgba(248,113,113,0.1)] hover:text-[var(--color-danger)]">
                     <Trash2 size={14} /> Remove
@@ -547,6 +610,10 @@ export default function DevicesPage() {
       {watching && token && (
         <ScreenViewer device={watching} token={token}
           onClose={() => setWatching(null)} />
+      )}
+      {offerFor && token && (
+        <OfferScreenModal device={offerFor} token={token}
+          onClose={() => setOfferFor(null)} />
       )}
       {revoking && (
         <ConfirmDialog
