@@ -77,6 +77,9 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   const [ctrlMsg, setCtrlMsg] = useState<string | null>(null);
   /** last frame's pixel size — pointer coords map through it */
   const frameWH = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  /** visible viewport — shrinks when the phone keyboard opens so the
+   *  overlay can squash above it instead of sliding underneath */
+  const [vvp, setVvp] = useState<{ h: number; t: number } | null>(null);
   /** queued input events, flushed ~10x/s as one request */
   const evQueue = useRef<Record<string, unknown>[]>([]);
   /** live touch pointers — drives tap/drag/long-press/two-finger-scroll */
@@ -501,6 +504,21 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
 
   const wasControlling = useRef(false);
 
+  // track the visible viewport — the phone keyboard shrinks it, and the
+  // overlay follows so the remote screen stays fully visible
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const upd = () => setVvp({ h: vv.height, t: vv.offsetTop });
+    upd();
+    vv.addEventListener("resize", upd);
+    vv.addEventListener("scroll", upd);
+    return () => {
+      vv.removeEventListener("resize", upd);
+      vv.removeEventListener("scroll", upd);
+    };
+  }, []);
+
   useEffect(() => {
     if (!controlling) {
       // anything held on the remote side must come back up — a stuck
@@ -562,9 +580,12 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     close();
   }
 
-  // full-viewport overlay — a remote desktop deserves the whole screen
+  // full-viewport overlay — a remote desktop deserves the whole screen;
+  // when the phone keyboard is up the viewport shrinks and we squash
+  // with it so the frame stays visible above the keys
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black">
+    <div className="fixed inset-x-0 top-0 z-50 flex flex-col bg-black"
+      style={vvp ? { height: vvp.h, transform: `translateY(${vvp.t}px)` } : undefined}>
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 sm:px-4">
         <MonitorPlay size={16} className="shrink-0 text-[var(--color-accent)]" />
         <span className="min-w-0 truncate text-sm font-semibold">
