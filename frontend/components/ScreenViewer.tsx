@@ -11,6 +11,9 @@ interface Frame {
   jpeg?: string; hash?: string; unchanged?: boolean;
   width?: number; height?: number; size?: number;
   monitor?: number; monitors?: MonitorInfo[];
+  /** remote PC has a blinking text caret → a field is focused → the
+   *  phone keyboard is actually needed */
+  caret?: boolean;
 }
 
 const SPEED_OPTS = [
@@ -94,11 +97,14 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     prevVal: string;
   }>({ down: {}, scrolling: false, prevVal: "" });
   const kbRef = useRef<HTMLInputElement | null>(null);
-  /** "keyboard mode" intent for touch — on by default; the toolbar
-   *  button turns it off so taps stop summoning the phone keyboard */
-  const [kbOpen, setKbOpen] = useState(true);
-  const kbOpenRef = useRef(true);
+  /** manual keyboard override — normally the REMOTE caret flag decides
+   *  whether taps summon the phone keyboard; this forces it on for
+   *  fields the agent can't detect */
+  const [kbOpen, setKbOpen] = useState(false);
+  const kbOpenRef = useRef(false);
   kbOpenRef.current = kbOpen;
+  /** last frame's remote-caret flag — auto keyboard driver */
+  const caretRef = useRef(false);
   /** pan & zoom mode — finger gestures move the VIEW instead of the
    *  remote cursor, so you can zoom into a button and hit it reliably */
   const [navMode, setNavMode] = useState(false);
@@ -177,6 +183,19 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
         if (r.hash) hashRef.current = r.hash;
         if (r.monitors) setMonitors(r.monitors);
         if (r.width && r.height) frameWH.current = { w: r.width, h: r.height };
+        if (r.caret !== undefined && r.caret !== caretRef.current) {
+          const was = caretRef.current;
+          caretRef.current = r.caret;
+          if (r.caret && !was) {
+            // remote just focused a text field — summon the phone
+            // keyboard. Android accepts this; iOS needs one more tap,
+            // which tap-focus below covers naturally
+            if (!navModeRef.current) kbRef.current?.focus();
+          } else if (!r.caret && was && !kbOpenRef.current) {
+            // remote left the field → drop the keyboard automatically
+            kbRef.current?.blur();
+          }
+        }
         const src = blob ? URL.createObjectURL(blob)
           : !r.unchanged && r.jpeg ? `data:image/jpeg;base64,${r.jpeg}` : null;
         if (src) {
@@ -527,10 +546,11 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     }
     if (!rec) return;
     pushEvent({ t: "up", button: "left", ...relFn() });
-    // keep the phone keyboard up across taps — pointerdown already
-    // focused the input; re-asserting here covers any blur the OS did
-    // anyway between down and up (skipped when the user hid it)
-    if (e.pointerType === "touch" && kbOpenRef.current) kbRef.current?.focus();
+    // re-assert focus — taps inside a caret-active field keep the phone
+    // keyboard alive; when the remote blurs, the caret flag flip blurs
+    // this input instead and the keyboard hides itself
+    if (e.pointerType === "touch" && (kbOpenRef.current || caretRef.current))
+      kbRef.current?.focus();
   }
 
   /* hidden-input keyboard for phones: the field captures IME chars and
@@ -761,7 +781,8 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
               )}
               {controlling && (
                 <button className="icon-btn"
-                  title={kbOpen ? "Hide keyboard" : "Show keyboard — type on the remote PC"}
+                  title={kbOpen ? "Keyboard on — taps always type"
+                        : "Keyboard auto — appears when a text field is focused remotely"}
                   onClick={() => {
                     if (kbOpen) { kbRef.current?.blur(); setKbOpen(false); }
                     else { kbRef.current?.focus(); setKbOpen(true); }
@@ -882,7 +903,11 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                     // to the img — that's what collapsed the keyboard —
                     // and focus() must run *inside* the gesture (iOS)
                     e.preventDefault();
-                    if (kbOpenRef.current) kbRef.current?.focus();
+                    // focus inside the gesture — summon the keyboard
+                    // when the remote has a caret in a field already,
+                    // or the user forced keyboard mode on
+                    if (kbOpenRef.current || caretRef.current)
+                      kbRef.current?.focus();
                     onPointerDownTouch(e, () => rel(e, e.currentTarget));
                     return;
                   }

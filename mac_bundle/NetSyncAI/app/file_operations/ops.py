@@ -822,6 +822,40 @@ def _grab_frame(args: dict) -> dict:
         return _grab_frame_inner(args)
 
 
+def _caret_active() -> bool:
+    """Is the foreground app showing a blinking text caret? = a text
+    field is focused — the phone viewer uses this to summon its soft
+    keyboard only when typing is actually possible. Windows only;
+    GetGUIThreadInfo on the foreground thread, GUI_CARETBLINKING=1."""
+    if platform.system() != "Windows":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class GUITHREADINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD),
+                        ("flags", wintypes.DWORD),
+                        ("hwndActive", wintypes.HWND),
+                        ("hwndFocus", wintypes.HWND),
+                        ("hwndCapture", wintypes.HWND),
+                        ("hwndMenuOwner", wintypes.HWND),
+                        ("hwndMoveSize", wintypes.HWND),
+                        ("hwndCaret", wintypes.HWND),
+                        ("rcCaret", wintypes.RECT)]
+
+        u32 = ctypes.windll.user32
+        gti = GUITHREADINFO()
+        gti.cbSize = ctypes.sizeof(gti)
+        fg = u32.GetForegroundWindow()
+        tid = u32.GetWindowThreadProcessId(fg, None)
+        if not u32.GetGUIThreadInfo(tid, ctypes.byref(gti)):
+            return False
+        return bool(gti.flags & 1)
+    except Exception:
+        return False
+
+
 def _grab_frame_inner(args: dict) -> dict:
     import io
     from PIL import Image, ImageGrab
@@ -875,8 +909,9 @@ def _grab_frame_inner(args: dict) -> dict:
                  "primary": m["l"] == 0 and m["t"] == 0,
                  "width": m["r"] - m["l"], "height": m["b"] - m["t"]}
                 for i, m in enumerate(mons)]
+    caret = _caret_active()
     if h == args.get("prev_hash"):
-        return {"unchanged": True, "hash": h,
+        return {"unchanged": True, "hash": h, "caret": caret,
                 "monitor": idx, "monitors": monitors}
     max_w = int(args.get("max_width") or 1280)
     if im.width > max_w:
@@ -896,7 +931,8 @@ def _grab_frame_inner(args: dict) -> dict:
     body = ({"jpeg_bytes": payload} if args.get("binary")
             else {"jpeg": base64.b64encode(payload).decode()})
     return {**body,
-            "hash": h, "monitor": idx, "monitors": monitors,
+            "hash": h, "caret": caret, "monitor": idx,
+            "monitors": monitors,
             "width": im.width, "height": im.height,
             "size": len(payload)}
 
