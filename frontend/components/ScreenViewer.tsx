@@ -88,7 +88,11 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     prevVal: string;
   }>({ down: {}, scrolling: false, prevVal: "" });
   const kbRef = useRef<HTMLInputElement | null>(null);
-  const [kbOpen, setKbOpen] = useState(false);
+  /** "keyboard mode" intent for touch — on by default; the toolbar
+   *  button turns it off so taps stop summoning the phone keyboard */
+  const [kbOpen, setKbOpen] = useState(true);
+  const kbOpenRef = useRef(true);
+  kbOpenRef.current = kbOpen;
   /** docked mini-window (Chrome's document Picture-in-Picture) — keeps the
    *  screen visible while the viewer browses other tabs */
   const [docked, setDocked] = useState(false);
@@ -439,9 +443,10 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     }
     if (!rec) return;
     pushEvent({ t: "up", button: "left", ...relFn() });
-    // a tap counts as a user gesture — focusing the hidden input here is
-    // what summons the phone's soft keyboard for typing on the remote PC
-    if (e.pointerType === "touch") kbRef.current?.focus();
+    // keep the phone keyboard up across taps — pointerdown already
+    // focused the input; re-asserting here covers any blur the OS did
+    // anyway between down and up (skipped when the user hid it)
+    if (e.pointerType === "touch" && kbOpenRef.current) kbRef.current?.focus();
   }
 
   /* hidden-input keyboard for phones: the field captures IME chars and
@@ -718,6 +723,11 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                   if (!controlling) return;
                   e.currentTarget.setPointerCapture(e.pointerId);
                   if (e.pointerType === "touch") {
+                    // preventDefault keeps the browser from moving focus
+                    // to the img — that's what collapsed the keyboard —
+                    // and focus() must run *inside* the gesture (iOS)
+                    e.preventDefault();
+                    if (kbOpenRef.current) kbRef.current?.focus();
                     onPointerDownTouch(e, () => rel(e, e.currentTarget));
                     return;
                   }
