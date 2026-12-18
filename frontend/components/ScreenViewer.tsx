@@ -489,8 +489,10 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
    * two-finger swipe=scroll */
   function onPointerDownTouch(e: React.PointerEvent, relFn: () => { x: number; y: number }) {
     const st = touchState.current;
-    const rec = { x: e.clientX, y: e.clientY, t: Date.now(),
-                  img: relFn() };
+    const rec: { x: number; y: number; t: number;
+                 img: { x: number; y: number }; snap?: boolean;
+                 moved?: boolean } =
+      { x: e.clientX, y: e.clientY, t: Date.now(), img: relFn() };
     // double-tap → snap to the first tap's exact image coords. Windows
     // only treats two clicks as a double-click when they land within
     // ~4px — after frame scaling, finger drift always exceeds that,
