@@ -197,6 +197,7 @@ TOOL_NAMES: frozenset[str] = frozenset({
     "stop_sync", "get_device_status", "get_transfer_status",
     "list_access",  # server-side: share grants — never dispatched to agents
     "screenshot",   # live-view frame — owner-gated at the REST layer
+    "screen_input",  # remote-control events — consent-gated at the REST layer
     "lan_push", "lan_receive",
     # device-owner folder management (never exposed to the AI planner)
     "list_local_dirs", "list_folders", "add_folder", "remove_folder",

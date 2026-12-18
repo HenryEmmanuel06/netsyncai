@@ -455,11 +455,17 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
       });
       setCtrlMsg(null);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "";
+      const msg = e instanceof Error ? e.message : "input failed";
       if (msg.includes("screen-control session") || msg.includes("not found")) {
         setControlling(false);
         setControl("denied");
         setCtrlMsg("Remote control is no longer allowed — viewing only.");
+      } else {
+        // surface real errors (offline, unknown op on an old agent, 5xx)
+        // instead of clicks vanishing into silence
+        setCtrlMsg(msg.includes("unknown tool")
+          ? "The other computer needs a newer NetSync agent for remote control"
+          : msg);
       }
     }
   });

@@ -1,4 +1,4 @@
-"""NetSync wire protocol — shared message schemas.
+﻿"""NetSync wire protocol â€” shared message schemas.
 
 Vendored by cloud_backend and desktop_agent so both sides serialize
 identically. Wire format is versioned via `Envelope.v`.
@@ -34,7 +34,7 @@ class MessageType(str, Enum):
     # sync (agent -> cloud -> peer agent)
     SYNC_EVENT = "sync.event"
     SYNC_REQUEST = "sync.request"
-    # screen-share consent: backend→agent popup, agent→backend answer
+    # screen-share consent: backendâ†’agent popup, agentâ†’backend answer
     SCREEN_NOTIFY = "screen.notify"
     SCREEN_RESPOND = "screen.respond"
     # LAN-direct transfer progress (agent -> cloud)
@@ -68,7 +68,7 @@ class AgentHello(BaseModel):
     status: DeviceStatus = DeviceStatus.ONLINE
     lan_address: str | None = None
     lan_port: int | None = None
-    machine_id: str | None = None  # stable PC fingerprint — reconnects land
+    machine_id: str | None = None  # stable PC fingerprint â€” reconnects land
                                    # on the same cloud device
 
 
@@ -100,13 +100,13 @@ class ErrorPayload(BaseModel):
     retryable: bool = False
 
 
-# ── file transfer ────────────────────────────────────────────────────────────
+# â”€â”€ file transfer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # Chunks flow over the established WSS (relay transport). A later phase adds
-# direct LAN P2P behind the same TRANSFER_* contract — payload is identical.
+# direct LAN P2P behind the same TRANSFER_* contract â€” payload is identical.
 
 class TransferBegin(BaseModel):
     transfer_id: str
-    direction: Literal["push", "pull"]   # push = sender→receiver, pull = agent→cloud relay
+    direction: Literal["push", "pull"]   # push = senderâ†’receiver, pull = agentâ†’cloud relay
     name: str
     size: int
     sha256: str
@@ -130,7 +130,7 @@ class TransferAbort(BaseModel):
     reason: str
 
 
-# ── synchronization ──────────────────────────────────────────────────────────
+# â”€â”€ synchronization â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # File content rides the TRANSFER_* envelopes; meta.dest_device tells the
 # coordinator to forward chunks to a specific agent instead of a REST queue.
 
@@ -147,7 +147,7 @@ class SyncOpType(str, Enum):
 class SyncEvent(BaseModel):
     """Agent -> coordinator -> peer agent."""
     session_id: str
-    op_id: str                      # uuid — dedupe + loop prevention
+    op_id: str                      # uuid â€” dedupe + loop prevention
     op: SyncOpType
     rel_path: str                   # relative to the sync root
     sha256: str | None = None
@@ -173,7 +173,7 @@ class SyncRequest(BaseModel):
     to_device: str                  # requester; receives the chunks
 
 
-# permission bits — mirrors supabase migration comment
+# permission bits â€” mirrors supabase migration comment
 PERM_BROWSE = 1
 PERM_DOWNLOAD = 2
 PERM_UPLOAD = 4
@@ -187,13 +187,15 @@ PERM_MANAGE_SYNC = 512
 PERM_MANAGE_SHARING = 1024
 
 
-# Predefined AI/manual tool names — the ONLY operations the task engine may
+# Predefined AI/manual tool names â€” the ONLY operations the task engine may
 # emit. Agents must reject anything not in this set.
 TOOL_NAMES: frozenset[str] = frozenset({
     "search_files", "browse_folder", "download_file", "send_file",
     "rename_file", "move_file", "copy_file", "delete_file", "create_folder",
-    "convert_document", "start_sync", "pause_sync", "resume_sync",
+    "convert_document", "compress_image", "open_file",
+    "start_sync", "pause_sync", "resume_sync",
     "stop_sync", "get_device_status", "get_transfer_status",
+    "screenshot", "screen_input",  # live view + remote control — consent-gated at the REST layer
     "lan_push", "lan_receive",
     # device-owner folder management (never exposed to the AI planner)
     "list_local_dirs", "list_folders", "add_folder", "remove_folder",
