@@ -73,6 +73,16 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   const frameWH = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   /** queued input events, flushed ~10x/s as one request */
   const evQueue = useRef<Record<string, unknown>[]>([]);
+  /** live touch pointers — drives tap/drag/long-press/two-finger-scroll */
+  const touchState = useRef<{
+    down: Record<number, { x: number; y: number; t: number }>;
+    longPress?: ReturnType<typeof setTimeout>;
+    scrolling: boolean;
+    lastMid?: { x: number; y: number };
+    prevVal: string;
+  }>({ down: {}, scrolling: false, prevVal: "" });
+  const kbRef = useRef<HTMLInputElement | null>(null);
+  const [kbOpen, setKbOpen] = useState(false);
   /** docked mini-window (Chrome's document Picture-in-Picture) — keeps the
    *  screen visible while the viewer browses other tabs */
   const [docked, setDocked] = useState(false);
@@ -347,6 +357,89 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     evQueue.current.push(ev);
   }
 
+  /* touch gesture handling — tap=click, drag=drag, hold=right-click,
+   * two-finger swipe=scroll */
+  function onPointerDownTouch(e: React.PointerEvent, relFn: () => { x: number; y: number }) {
+    const st = touchState.current;
+    st.down[e.pointerId] = { x: e.clientX, y: e.clientY, t: Date.now() };
+    const ids = Object.keys(st.down).map(Number);
+    if (ids.length === 1) {
+      // potential long-press → right click; tap → down/up pair below
+      pushEvent({ t: "down", button: "left", ...relFn() });
+      st.longPress = setTimeout(() => {
+        if (!st.scrolling && st.down[e.pointerId]) {
+          pushEvent({ t: "up", button: "left", ...relFn() });
+          pushEvent({ t: "click", button: "right", ...relFn() });
+          delete st.down[e.pointerId];
+        }
+      }, 600);
+    } else if (ids.length >= 2) {
+      // second finger → cancel the left-drag, switch to scroll
+      if (st.longPress) clearTimeout(st.longPress);
+      if (!st.scrolling) {
+        pushEvent({ t: "up", button: "left", ...relFn() });
+        st.scrolling = true;
+      }
+      st.lastMid = undefined;
+    }
+  }
+
+  function onPointerMoveTouch(e: React.PointerEvent, relFn: () => { x: number; y: number }) {
+    const st = touchState.current;
+    const rec = st.down[e.pointerId];
+    if (!rec) return;
+    const moved = Math.hypot(e.clientX - rec.x, e.clientY - rec.y);
+    if (moved > 8 && st.longPress) {
+      clearTimeout(st.longPress);
+      st.longPress = undefined;
+    }
+    if (st.scrolling) {
+      const pts = Object.values(st.down);
+      const mid = { x: (pts[0].x + (pts[1]?.x ?? pts[0].x)) / 2,
+                    y: (pts[0].y + (pts[1]?.y ?? pts[0].y)) / 2 };
+      rec.x = e.clientX; rec.y = e.clientY;
+      if (st.lastMid) {
+        const dy = (mid.y - st.lastMid.y) * 2.5;   // screen px → wheel detents
+        const dx = (mid.x - st.lastMid.x) * 2.5;
+        if (Math.abs(dy) > 2 || Math.abs(dx) > 2)
+          pushEvent({ t: "scroll", dx: -dx, dy: -dy, ...relFn() });
+      }
+      st.lastMid = mid;
+      return;
+    }
+    rec.x = e.clientX; rec.y = e.clientY;
+    if (moved > 2) pushEvent({ t: "move", ...relFn() });
+  }
+
+  function onPointerUpTouch(e: React.PointerEvent, relFn: () => { x: number; y: number }) {
+    const st = touchState.current;
+    const rec = st.down[e.pointerId];
+    delete st.down[e.pointerId];
+    if (st.longPress) { clearTimeout(st.longPress); st.longPress = undefined; }
+    if (st.scrolling) {
+      if (!Object.keys(st.down).length) { st.scrolling = false; st.lastMid = undefined; }
+      return;
+    }
+    if (!rec) return;
+    pushEvent({ t: "up", button: "left", ...relFn() });
+  }
+
+  /* hidden-input keyboard for phones: the field captures IME chars and
+   * Backspace, we forward each as a remote key event */
+  function onKbInput(e: React.ChangeEvent<HTMLInputElement>) {
+    const st = touchState.current;
+    const v = e.target.value;
+    if (v.length > st.prevVal.length) {
+      for (const ch of v.slice(st.prevVal.length))
+        pushEvent({ t: "key", key: ch });
+    } else {
+      const n = st.prevVal.length - v.length;
+      for (let i = 0; i < n; i++)
+        pushEvent({ t: "key", key: "Backspace" });
+    }
+    st.prevVal = v;
+  }
+
   const flush = useRef(async () => {
     if (!evQueue.current.length) return;
     const events = evQueue.current.splice(0);
@@ -458,6 +551,14 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                     className={control === "pending" ? "animate-pulse opacity-60" : ""} />
                 </button>
               )}
+              {controlling && (
+                <button className="icon-btn"
+                  title={kbOpen ? "Hide remote keyboard" : "Type on the remote PC (phone-friendly)"}
+                  onClick={() => { setKbOpen((k) => !k); setTimeout(() => kbRef.current?.focus(), 50); }}>
+                  <Keyboard size={15}
+                    className={kbOpen ? "text-[var(--color-accent)]" : ""} />
+                </button>
+              )}
               <button className="icon-btn" title={paused ? "Resume" : "Pause"}
                 onClick={() => setPaused((p) => !p)}>
                 {paused ? <Play size={15} /> : <Pause size={15} />}
@@ -539,16 +640,32 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 onContextMenu={(e) => e.preventDefault()}
                 onPointerMove={(e) => {
                   if (!controlling) return;
+                  if (e.pointerType === "touch") {
+                    onPointerMoveTouch(e, () => rel(e, e.currentTarget));
+                    return;
+                  }
                   pushEvent({ t: "move", ...rel(e, e.currentTarget) });
                 }}
                 onPointerDown={(e) => {
                   if (!controlling) return;
                   e.currentTarget.setPointerCapture(e.pointerId);
+                  if (e.pointerType === "touch") {
+                    onPointerDownTouch(e, () => rel(e, e.currentTarget));
+                    return;
+                  }
                   pushEvent({
                     t: e.detail >= 2 ? "doubleclick" : "click",
                     button: e.button === 2 ? "right" : e.button === 1 ? "middle" : "left",
                     ...rel(e, e.currentTarget),
                   });
+                }}
+                onPointerUp={(e) => {
+                  if (!controlling || e.pointerType !== "touch") return;
+                  onPointerUpTouch(e, () => rel(e, e.currentTarget));
+                }}
+                onPointerCancel={(e) => {
+                  const st = touchState.current;
+                  delete st.down[e.pointerId];
                 }}
                 onWheel={(e) => {
                   if (!controlling) return;
@@ -563,6 +680,16 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                   — Esc to stop
                 </span>
               </div>
+            )}
+            {controlling && kbOpen && (
+              <input
+                ref={kbRef}
+                defaultValue=""
+                onChange={onKbInput}
+                autoComplete="off" autoCorrect="off" autoCapitalize="off"
+                spellCheck={false}
+                placeholder="Type here — goes to the remote PC"
+                className="absolute bottom-12 left-1/2 w-[min(24rem,90vw)] -translate-x-1/2 rounded-full border border-[rgba(139,92,246,0.5)] bg-[rgba(20,14,40,0.92)] px-4 py-2 text-sm text-[var(--color-text)] shadow-lg backdrop-blur outline-none placeholder:text-[var(--color-text-faint)]" />
             )}
             {ctrlMsg && (
               <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-[rgba(17,17,19,0.9)] px-3.5 py-1.5 text-[11px] text-[var(--color-text-dim)] shadow-lg backdrop-blur">

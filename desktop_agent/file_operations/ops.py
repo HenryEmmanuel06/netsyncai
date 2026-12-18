@@ -975,14 +975,19 @@ def _inject_events(events: list, args: dict) -> int:
             x, y = px(e)
             if t == "move":
                 u32.SetCursorPos(x, y)
-            elif t == "click" or t == "doubleclick":
+            elif t in ("click", "doubleclick", "down", "up"):
                 u32.SetCursorPos(x, y)
                 dn, up = BUTTONS.get(e.get("button", "left"),
                                      BUTTONS["left"])
-                times = 2 if t == "doubleclick" else 1
-                for _ in range(times):
+                if t == "down":
                     u32.mouse_event(dn, 0, 0, 0, 0)
+                elif t == "up":
                     u32.mouse_event(up, 0, 0, 0, 0)
+                else:
+                    times = 2 if t == "doubleclick" else 1
+                    for _ in range(times):
+                        u32.mouse_event(dn, 0, 0, 0, 0)
+                        u32.mouse_event(up, 0, 0, 0, 0)
             elif t == "scroll":
                 u32.SetCursorPos(x, y)
                 dy = float(e.get("dy", 0))
@@ -1063,6 +1068,12 @@ def _inject_mac(events: list, px) -> int:
         pt = P(x, y)
         if t == "move":
             ev = cf.CGEventCreateMouseEvent(None, kMove, pt, 0)
+        elif t in ("down", "up"):
+            btn = e.get("button", "left")
+            et = kRDn if (btn == "right" and t == "down") else \
+                 kRUp if (btn == "right" and t == "up") else \
+                 kLDn if t == "down" else kLUp
+            ev = cf.CGEventCreateMouseEvent(None, et, pt, 0)
         elif t in ("click", "doubleclick"):
             btn = e.get("button", "left")
             dn, up = (kRDn, kRUp) if btn == "right" else (kLDn, kLUp)
