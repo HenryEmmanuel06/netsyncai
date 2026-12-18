@@ -13,6 +13,7 @@ import { basename, formatBytes, initials } from "@/lib/format";
 import { ConfirmDialog, FolderArt, Modal, StatusDot } from "@/components/ui";
 import { ScreenViewer } from "@/components/ScreenViewer";
 import { ClipboardFab } from "@/components/ClipboardFab";
+import { AgentUpdateNag } from "@/components/AgentUpdateNag";
 import { TransferProvider } from "@/components/TransferCenter";
 import type { Device, SharedFolder } from "@/types";
 
@@ -646,6 +647,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </Modal>
         )}
+
+        <AgentUpdateNag devices={devices} />
 
         {watching && auth.token && (
           <ScreenViewer

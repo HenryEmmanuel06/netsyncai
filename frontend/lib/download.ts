@@ -100,3 +100,42 @@ export function useAgentDownload(): { url: string; label: string; note?: string 
   }, []);
   return { url: resolved.url, label: fallback.label, note: resolved.note };
 }
+
+/** Latest GitHub release for the agent — { tag: "v0.4.36" } once probed,
+ *  null while fetching or on failure. */
+export function useLatestRelease(): { tag: string | null; url: string | null } {
+  const [rel, setRel] = useState<{ tag: string | null; url: string | null }>({
+    tag: null, url: null,
+  });
+  useEffect(() => {
+    const repo = repoFrom(WIN_URL);
+    if (!repo) return;
+    let alive = true;
+    fetch(`https://api.github.com/repos/${repo}/releases/latest`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (alive && d?.tag_name)
+          setRel({ tag: d.tag_name, url: d.html_url ?? null });
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return rel;
+}
+
+/** true when `current` (e.g. "0.4.32") sorts before `latest` — semver
+ *  compare on dotted numerics, lenient about a leading "v". */
+export function isVersionOutdated(
+  current: string | null | undefined, latest: string | null | undefined,
+): boolean {
+  if (!current || !latest) return false;
+  const parse = (v: string) =>
+    v.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const a = parse(current), b = parse(latest);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] ?? 0, y = b[i] ?? 0;
+    if (x !== y) return x < y;
+  }
+  return false;
+}
