@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Camera, Keyboard, MonitorOff, MonitorPlay, MousePointer2, Move, Pause, PictureInPicture2, Play, Square, X } from "lucide-react";
+import { Camera, ChevronDown, ChevronUp, Keyboard, MonitorOff, MonitorPlay, MousePointer2, Move, Pause, PictureInPicture2, Play, Square, X } from "lucide-react";
 import { apiFetch, apiResponse } from "@/lib/api";
 import { ConfirmDialog, Dropdown, Modal, Spinner } from "@/components/ui";
 import type { Device } from "@/types";
@@ -80,6 +80,9 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   /** visible viewport — shrinks when the phone keyboard opens so the
    *  overlay can squash above it instead of sliding underneath */
   const [vvp, setVvp] = useState<{ h: number; t: number } | null>(null);
+  /** header collapse — on a phone the toolbar wraps to 3 rows and eats
+   *  half the remote screen */
+  const [hdrCollapsed, setHdrCollapsed] = useState(false);
   /** queued input events, flushed ~10x/s as one request */
   const evQueue = useRef<Record<string, unknown>[]>([]);
   /** live touch pointers — drives tap/drag/long-press/two-finger-scroll */
@@ -666,10 +669,28 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
       style={vvp ? { height: vvp.h, transform: `translateY(${vvp.t}px)` } : undefined}>
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 sm:px-4">
         <MonitorPlay size={16} className="shrink-0 text-[var(--color-accent)]" />
-        <span className="min-w-0 truncate text-sm font-semibold">
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold">
           {device.name}
           <span className="ml-1.5 font-normal text-[var(--color-text-faint)]">live screen</span>
         </span>
+        {hdrCollapsed && (
+          <>
+            <span className={`h-2 w-2 shrink-0 rounded-full ${
+              ended ? "bg-[var(--color-text-faint)]"
+              : paused ? "bg-[var(--color-warn)]"
+              : err ? "bg-[var(--color-danger)]"
+              : "bg-[var(--color-online)]"}`} />
+            <button className="icon-btn" title="Leave view" onClick={close}>
+              <X size={16} />
+            </button>
+          </>
+        )}
+        <button className="icon-btn shrink-0"
+          title={hdrCollapsed ? "Show controls" : "Hide controls — more screen"}
+          onClick={() => setHdrCollapsed((c) => !c)}>
+          {hdrCollapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+        </button>
+        {!hdrCollapsed && (
         <div className="ml-auto flex w-full flex-wrap items-center justify-end gap-1.5 pt-1 sm:w-auto sm:flex-nowrap sm:gap-2 sm:pt-0">
           <span className={`h-2 w-2 shrink-0 rounded-full ${
             ended ? "bg-[var(--color-text-faint)]"
@@ -792,6 +813,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
             <X size={16} />
           </button>
         </div>
+        )}
       </div>
 
       <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
