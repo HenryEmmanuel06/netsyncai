@@ -1019,17 +1019,29 @@ def _inject_events(events: list, args: dict) -> int:
 
 
 def _send_unicode(ch: str) -> None:
-    """One Unicode character via SendInput (Windows)."""
+    """One Unicode character via SendInput (Windows). The INPUT union must
+    span the largest member (MOUSEINPUT=32B) — SendInput silently drops
+    events when cbSize is undersized, which is why keys 'failed' quietly."""
     import ctypes
     from ctypes import wintypes
+
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long),
+                    ("mouseData", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
 
     class KEYBDINPUT(ctypes.Structure):
         _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
                     ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
                     ("dwExtraInfo", ctypes.c_size_t)]
 
+    class HARDWAREINPUT(ctypes.Structure):
+        _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD),
+                    ("wParamH", wintypes.WORD)]
+
     class INPUT_I(ctypes.Union):
-        _fields_ = [("ki", KEYBDINPUT)]
+        _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT),
+                    ("hi", HARDWAREINPUT)]
 
     class INPUT(ctypes.Structure):
         _fields_ = [("type", wintypes.DWORD), ("ii", INPUT_I)]
