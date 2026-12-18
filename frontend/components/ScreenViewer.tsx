@@ -978,6 +978,11 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 ref={kbRef}
                 defaultValue=""
                 onChange={onKbInput}
+                /* the OS can drop focus anytime — the phone's own back
+                 * button, tapping the taskbar, a keyboard gesture. When
+                 * it does, the keyboard is down regardless of our flag,
+                 * so the toggle must read off or the UI lies */
+                onBlur={() => { if (kbOpen) setKbOpen(false); }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     pushEvent({ t: "keydown", key: "Enter" });
