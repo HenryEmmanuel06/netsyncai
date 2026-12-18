@@ -947,6 +947,21 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                               ...mods(e), ...rel(e, e.currentTarget) });
                 }} />
             </div>
+            {/* floating keyboard toggle — stays reachable while the
+             *  header is collapsed so you never re-open it to type */}
+            {controlling && hdrCollapsed && (
+              <button
+                className="absolute right-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--color-border)] bg-[rgba(20,14,40,0.85)] text-[var(--color-text)] shadow-lg backdrop-blur"
+                title={kbOpen ? "Keyboard on — taps always type"
+                      : "Keyboard auto — appears on text fields"}
+                onClick={() => {
+                  if (kbOpen) { kbRef.current?.blur(); setKbOpen(false); }
+                  else { kbRef.current?.focus(); setKbOpen(true); }
+                }}>
+                <Keyboard size={16}
+                  className={kbOpen ? "text-[var(--color-accent)]" : ""} />
+              </button>
+            )}
             {controlling && (
               <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-[rgba(139,92,246,0.5)] bg-[rgba(20,14,40,0.85)] px-3.5 py-1.5 text-[11px] text-[var(--color-accent)] shadow-lg backdrop-blur">
                 <span className="flex items-center gap-1.5">
