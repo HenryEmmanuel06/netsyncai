@@ -142,6 +142,87 @@ async def request_screen(
     return {"session": sess}
 
 
+@router.post("/screen-sessions/{session_id}/control-request")
+async def request_control(
+    session_id: str,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    """Viewer asks the owner for remote control — watching stays allowed
+    while pending; input only flows after 'granted'."""
+    s = await store.request_control(auth.user_id, session_id)
+    if s is None:
+        raise http_409("no live session to take control of")
+    browser_events.notify(s["owner_id"], "screen.session",
+                          {"session_id": session_id, "control": True})
+    return {"session": s}
+
+
+@router.post("/screen-sessions/{session_id}/control-respond")
+async def respond_control(
+    session_id: str,
+    body: RespondRequest,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    """Owner answers the control ask. Denying keeps the view session."""
+    s = await store.respond_control(auth.user_id, session_id, body.approve)
+    if s is None:
+        raise http_409("request is no longer pending — or isn't yours")
+    browser_events.notify(s["viewer_id"], "screen.session",
+                          {"session_id": session_id, "control": True})
+    return {"session": s}
+
+
+@router.post("/devices/{device_id}/screen-input")
+async def screen_input(
+    device_id: str,
+    body: dict,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    """Relay pointer/keyboard events to the agent. Own device: free (you
+    already control it). Colleague device: the active session must have
+    control='granted' — a view-only session can't inject input."""
+    try:
+        await store.get_device(auth.user_id, device_id)
+        own = True
+    except DeviceNotFound:
+        own = False
+    if not own:
+        sess = await store.active_screen_session(
+            auth.user_id, device_id, body.get("session_id") or None)
+        if sess is None or sess.get("control") != "granted":
+            raise http_404("no active screen-control session")
+    if not manager.is_connected(device_id):
+        raise http_409("device is offline")
+    events = body.get("events")
+    if not isinstance(events, list) or not events or len(events) > 100:
+        raise http_422("events must be a non-empty list (max 100)")
+    await _dispatch_input(
+        device_id, events, body.get("monitor"),
+        body.get("frame_width"), body.get("frame_height"))
+    return {"applied": len(events)}
+
+
+async def _dispatch_input(device_id: str, events: list, monitor,
+                          frame_width, frame_height) -> dict:
+    from app.orchestration.dispatcher import (
+        CommandFailed, CommandTimeout, DeviceOffline, dispatch)
+    try:
+        return await dispatch(
+            device_id, "screen_input",
+            {"events": events, "monitor": monitor,
+             "frame_width": frame_width, "frame_height": frame_height,
+             "_owner_op": True}, timeout=15)
+    except DeviceOffline:
+        raise http_409("device is offline")
+    except CommandTimeout:
+        raise http_409("agent did not respond in time")
+    except CommandFailed as exc:
+        raise http_409(exc.error)
+
+
 @router.get("/screen-sessions")
 async def list_sessions(
     auth: AuthContext = Depends(current_auth),

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Camera, MonitorOff, MonitorPlay, Pause, PictureInPicture2, Play, Square, X } from "lucide-react";
+import { Camera, Keyboard, MonitorOff, MonitorPlay, MousePointer2, Pause, PictureInPicture2, Play, Square, X } from "lucide-react";
 import { apiFetch, apiResponse } from "@/lib/api";
 import { ConfirmDialog, Dropdown, Modal, Spinner } from "@/components/ui";
 import type { Device } from "@/types";
@@ -64,6 +64,15 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   const [monitor, setMonitor] = useState("all");
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const [confirmEnd, setConfirmEnd] = useState(false);
+  /** remote control — 'none' never asked; own devices (no session) jump
+   *  straight to granted */
+  const [control, setControl] = useState<"none" | "pending" | "granted" | "denied">("none");
+  const [controlling, setControlling] = useState(false);
+  const [ctrlMsg, setCtrlMsg] = useState<string | null>(null);
+  /** last frame's pixel size — pointer coords map through it */
+  const frameWH = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  /** queued input events, flushed ~10x/s as one request */
+  const evQueue = useRef<Record<string, unknown>[]>([]);
   /** docked mini-window (Chrome's document Picture-in-Picture) — keeps the
    *  screen visible while the viewer browses other tabs */
   const [docked, setDocked] = useState(false);
@@ -129,6 +138,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
         shown = my;
         if (r.hash) hashRef.current = r.hash;
         if (r.monitors) setMonitors(r.monitors);
+        if (r.width && r.height) frameWH.current = { w: r.width, h: r.height };
         const src = blob ? URL.createObjectURL(blob)
           : !r.unchanged && r.jpeg ? `data:image/jpeg;base64,${r.jpeg}` : null;
         if (src) {
@@ -278,6 +288,108 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     } catch { /* user cancelled or window exists */ }
   }
 
+  /* ── remote control ─────────────────────────────────────────────────── */
+
+  async function askControl() {
+    if (!sessionId) {           // my own computer — no consent needed
+      setControl("granted");
+      setControlling(true);
+      return;
+    }
+    try {
+      const r = await apiFetch<{ session: { control: string } }>(
+        `/api/v1/screen-sessions/${sessionId}/control-request`, token,
+        { method: "POST" });
+      const c = r.session.control as typeof control;
+      setControl(c);
+      setCtrlMsg(c === "granted" ? null
+               : "Waiting — they can allow or decline on their dashboard…");
+      if (c === "granted") setControlling(true);
+    } catch (e) {
+      setCtrlMsg(e instanceof Error ? e.message : "request failed");
+    }
+  }
+
+  // owner answered? poll the session while the ask is pending — the SSE
+  // event refresh is instant but this covers a missed event
+  useEffect(() => {
+    if (control !== "pending" || !sessionId) return;
+    const t = setInterval(async () => {
+      try {
+        const r = await apiFetch<{ session: { control: string } }>(
+          `/api/v1/screen-sessions/${sessionId}`, token);
+        if (r.session.control === "granted") {
+          setControl("granted");
+          setControlling(true);
+          setCtrlMsg(null);
+        } else if (r.session.control === "denied") {
+          setControl("denied");
+          setCtrlMsg("They declined remote control — viewing only.");
+        }
+      } catch { /* transient — next tick retries */ }
+    }, 3000);
+    return () => clearInterval(t);
+  }, [control, sessionId, token]);
+
+  /** pointer position → capture-image pixels */
+  function rel(e: React.PointerEvent | React.MouseEvent, el: HTMLElement) {
+    const b = el.getBoundingClientRect();
+    return {
+      x: Math.min(Math.max((e.clientX - b.left) * frameWH.current.w / b.width, 0), frameWH.current.w),
+      y: Math.min(Math.max((e.clientY - b.top) * frameWH.current.h / b.height, 0), frameWH.current.h),
+    };
+  }
+
+  function pushEvent(ev: Record<string, unknown>) {
+    // keep one pending move — a stale move is never worth sending
+    if (ev.t === "move")
+      evQueue.current = evQueue.current.filter((q) => q.t !== "move");
+    evQueue.current.push(ev);
+  }
+
+  const flush = useRef(async () => {
+    if (!evQueue.current.length) return;
+    const events = evQueue.current.splice(0);
+    try {
+      await apiFetch(`/api/v1/devices/${device.id}/screen-input`, token, {
+        method: "POST",
+        body: JSON.stringify({
+          session_id: sessionId, events,
+          monitor: monitor === "all" ? null : Number(monitor),
+          frame_width: frameWH.current.w,
+          frame_height: frameWH.current.h,
+        }),
+      });
+      setCtrlMsg(null);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "";
+      if (msg.includes("screen-control session") || msg.includes("not found")) {
+        setControlling(false);
+        setControl("denied");
+        setCtrlMsg("Remote control is no longer allowed — viewing only.");
+      }
+    }
+  });
+
+  useEffect(() => {
+    if (!controlling) return;
+    const t = setInterval(() => void flush.current(), 90);
+    // keys while controlling — modifiers are sent as part of the key event
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") return;       // Esc still leaves the viewer
+      e.preventDefault();
+      e.stopPropagation();
+      pushEvent({ t: "key", key: e.key,
+                  ctrl: e.ctrlKey || e.metaKey, alt: e.altKey,
+                  shift: e.shiftKey });
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => { clearInterval(t); window.removeEventListener("keydown", onKey, true); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controlling, device.id, token, monitor, sessionId]);
+
+  /* ─────────────────────────────────────────────────────────────────── */
+
   async function endSession() {
     setConfirmEnd(false);
     if (!sessionId) return close();
@@ -325,6 +437,26 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                       label: `Display ${m.index + 1}${m.primary ? " ★" : ""}`,
                     })),
                   ]} />
+              )}
+              {control === "granted" ? (
+                <button
+                  className={`icon-btn ${controlling ? "!border-[rgba(139,92,246,0.6)] !bg-[rgba(139,92,246,0.18)] text-[var(--color-accent)]" : ""}`}
+                  title={controlling ? "Stop controlling — keys & clicks go to your PC again"
+                        : "Control this computer"}
+                  onClick={() => setControlling((c) => !c)}>
+                  <MousePointer2 size={15} />
+                </button>
+              ) : (
+                <button className="icon-btn"
+                  disabled={control === "pending"}
+                  title={control === "pending" ? "Waiting for their answer…"
+                        : control === "denied" ? "Ask for control again"
+                        : sessionId ? "Ask for remote control — they approve it"
+                        : "Control this computer"}
+                  onClick={askControl}>
+                  <MousePointer2 size={15}
+                    className={control === "pending" ? "animate-pulse opacity-60" : ""} />
+                </button>
               )}
               <button className="icon-btn" title={paused ? "Resume" : "Pause"}
                 onClick={() => setPaused((p) => !p)}>
@@ -402,8 +534,41 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 width: "100%", height: "100%",
               }}>
               <img src={frame} alt={`${device.name} screen`}
-                className="max-h-full max-w-full object-contain" />
+                className={`max-h-full max-w-full select-none object-contain ${controlling ? "cursor-crosshair touch-none" : ""}`}
+                draggable={false}
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerMove={(e) => {
+                  if (!controlling) return;
+                  pushEvent({ t: "move", ...rel(e, e.currentTarget) });
+                }}
+                onPointerDown={(e) => {
+                  if (!controlling) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  pushEvent({
+                    t: e.detail >= 2 ? "doubleclick" : "click",
+                    button: e.button === 2 ? "right" : e.button === 1 ? "middle" : "left",
+                    ...rel(e, e.currentTarget),
+                  });
+                }}
+                onWheel={(e) => {
+                  if (!controlling) return;
+                  pushEvent({ t: "scroll", dx: e.deltaX, dy: e.deltaY,
+                              ...rel(e, e.currentTarget) });
+                }} />
             </div>
+            {controlling && (
+              <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-[rgba(139,92,246,0.5)] bg-[rgba(20,14,40,0.85)] px-3.5 py-1.5 text-[11px] text-[var(--color-accent)] shadow-lg backdrop-blur">
+                <span className="flex items-center gap-1.5">
+                  <Keyboard size={11} /> You are controlling {device.name}
+                  — Esc to stop
+                </span>
+              </div>
+            )}
+            {ctrlMsg && (
+              <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-[rgba(17,17,19,0.9)] px-3.5 py-1.5 text-[11px] text-[var(--color-text-dim)] shadow-lg backdrop-blur">
+                {ctrlMsg}
+              </div>
+            )}
           </div>
         ) : (
           <div className="flex flex-col items-center gap-3 px-6 text-[var(--color-text-dim)]">

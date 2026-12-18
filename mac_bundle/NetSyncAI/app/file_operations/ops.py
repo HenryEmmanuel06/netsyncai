@@ -855,10 +855,11 @@ def _grab_frame_inner(args: dict) -> dict:
                 im = ImageGrab.grab(all_screens=True)
             except TypeError:
                 im = ImageGrab.grab()
-            import ctypes
-            # the stitched image starts at the virtual-screen origin
-            origin = (ctypes.windll.user32.GetSystemMetrics(76),
-                      ctypes.windll.user32.GetSystemMetrics(77))
+            # the stitched image starts at the union of the display
+            # rects — GetSystemMetrics reports logical coords that don't
+            # match the physical-pixel capture under display scaling
+            origin = (min(m["l"] for m in mons),
+                      min(m["t"] for m in mons)) if mons else (0, 0)
         cursor_pos = _draw_cursor(im, origin)
     # reduce() is an integer box-average, ~4x cheaper than resize(), and
     # still catches a single typed character (it shifts a block's average)
@@ -905,6 +906,232 @@ async def op_screenshot(ctx: AgentContext, args: dict) -> dict:
         raise OpDenied(f"screen capture failed: {exc}")
 
 
+# ── remote input injection ───────────────────────────────────────────────────
+
+_VK = {  # browser key names → Windows virtual keys
+    "Enter": 0x0D, "Backspace": 0x08, "Tab": 0x09, "Escape": 0x1B,
+    "Delete": 0x2E, "Home": 0x24, "End": 0x23, "PageUp": 0x21,
+    "PageDown": 0x22, "ArrowLeft": 0x25, "ArrowUp": 0x26,
+    "ArrowRight": 0x27, "ArrowDown": 0x28, " ": 0x20,
+    "Shift": 0x10, "Control": 0x11, "Alt": 0x12, "Meta": 0x5B,
+    "F1": 0x70, "F2": 0x71, "F3": 0x72, "F4": 0x73, "F5": 0x74,
+    "F6": 0x75, "F7": 0x76, "F8": 0x77, "F9": 0x78, "F10": 0x79,
+    "F11": 0x7A, "F12": 0x7B,
+}
+
+
+def _input_region(args: dict) -> tuple[int, int, int, int]:
+    """(x, y, w, h) of the area the frame covers — the selected monitor,
+    or the whole virtual desktop."""
+    mons = _monitors()
+    try:
+        idx = int(args["monitor"]) if args.get("monitor") is not None else -1
+    except (TypeError, ValueError):
+        idx = -1
+    if 0 <= idx < len(mons):
+        m = mons[idx]
+        return m["l"], m["t"], m["r"] - m["l"], m["b"] - m["t"]
+    if mons:
+        # union of every display — GetSystemMetrics(78/79) reports
+        # logical coords even under DPI awareness, which breaks the
+        # capture→desktop mapping on scaled screens
+        return (min(m["l"] for m in mons), min(m["t"] for m in mons),
+                max(m["r"] for m in mons) - min(m["l"] for m in mons),
+                max(m["b"] for m in mons) - min(m["t"] for m in mons))
+    # non-Windows fallback: the capture covers the primary display
+    from PIL import ImageGrab
+    try:
+        im = ImageGrab.grab()
+        return 0, 0, im.width, im.height
+    except Exception:
+        return 0, 0, 1920, 1080
+
+
+def _inject_events(events: list, args: dict) -> int:
+    rx, ry, rw, rh = _input_region(args)
+    fw = float(args.get("frame_width") or rw) or 1
+    fh = float(args.get("frame_height") or rh) or 1
+    sx, sy = rw / fw, rh / fh
+
+    def px(e):
+        return round(rx + float(e.get("x", 0)) * sx), \
+               round(ry + float(e.get("y", 0)) * sy)
+
+    n = 0
+    if platform.system() == "Windows":
+        import ctypes
+        u32 = ctypes.windll.user32
+        BUTTONS = {"left": (0x0002, 0x0004), "right": (0x0008, 0x0010),
+                   "middle": (0x0020, 0x0040)}
+        for e in events:
+            t = e.get("t")
+            x, y = px(e)
+            if t == "move":
+                u32.SetCursorPos(x, y)
+            elif t == "click" or t == "doubleclick":
+                u32.SetCursorPos(x, y)
+                dn, up = BUTTONS.get(e.get("button", "left"),
+                                     BUTTONS["left"])
+                times = 2 if t == "doubleclick" else 1
+                for _ in range(times):
+                    u32.mouse_event(dn, 0, 0, 0, 0)
+                    u32.mouse_event(up, 0, 0, 0, 0)
+            elif t == "scroll":
+                u32.SetCursorPos(x, y)
+                dy = float(e.get("dy", 0))
+                if dy:
+                    u32.mouse_event(0x0800, 0, 0,
+                                    int(round(-dy / 40) * 120), 0)
+                dx = float(e.get("dx", 0))
+                if dx:
+                    u32.mouse_event(0x01000, 0, 0,
+                                    int(round(dx / 40) * 120), 0)
+            elif t == "key":
+                key = str(e.get("key", ""))
+                mods = ([0x11] if e.get("ctrl") else []) \
+                     + ([0x12] if e.get("alt") else []) \
+                     + ([0x10] if e.get("shift") else [])
+                for mvk in mods:
+                    u32.keybd_event(mvk, 0, 0, 0)       # hold modifiers
+                vk = _VK.get(key)
+                if vk is not None:
+                    u32.keybd_event(vk, 0, 0, 0)
+                    u32.keybd_event(vk, 0, 0x0002, 0)
+                elif len(key) == 1:
+                    _send_unicode(key)
+                for mvk in reversed(mods):
+                    u32.keybd_event(mvk, 0, 0x0002, 0)  # release
+            n += 1
+        return n
+
+    if platform.system() == "Darwin":
+        return _inject_mac(events, px)
+    raise OpDenied("remote input is not supported on this OS")
+
+
+def _send_unicode(ch: str) -> None:
+    """One Unicode character via SendInput (Windows)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
+                    ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
+                    ("dwExtraInfo", wintypes.ULONG_PTR)]
+
+    class INPUT_I(ctypes.Union):
+        _fields_ = [("ki", KEYBDINPUT)]
+
+    class INPUT(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("ii", INPUT_I)]
+
+    KEYEVENTF_UNICODE, KEYEVENTF_KEYUP = 0x0004, 0x0002
+    for flags in (KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP):
+        inp = INPUT(type=1)
+        inp.ii.ki = KEYBDINPUT(0, ord(ch), flags, 0, 0)
+        ctypes.windll.user32.SendInput(1, ctypes.byref(inp),
+                                     ctypes.sizeof(inp))
+
+
+_MAC_VK = {"Enter": 36, "Tab": 48, "Backspace": 51, "Escape": 53,
+           "Delete": 117, "Home": 115, "End": 119, "PageUp": 116,
+           "PageDown": 121, "ArrowLeft": 123, "ArrowRight": 124,
+           "ArrowDown": 125, "ArrowUp": 126, " ": 49, "Shift": 56,
+           "Control": 59, "Alt": 58, "Meta": 55}
+
+
+def _inject_mac(events: list, px) -> int:
+    """CGEvent injection (macOS) — requires Accessibility permission."""
+    import ctypes
+    cf = ctypes.CDLL("/System/Library/Frameworks/Quartz.framework/"
+                     "Quartz")
+    cf.CGEventCreateMouseEvent.restype = ctypes.c_void_p
+    cf.CGEventCreateScrollWheelEvent.restype = ctypes.c_void_p
+    cf.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
+
+    class P(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+    kMove, kLDn, kLUp, kRDn, kRUp = 5, 1, 2, 3, 4
+    n = 0
+    for e in events:
+        t = e.get("t")
+        x, y = px(e)
+        pt = P(x, y)
+        if t == "move":
+            ev = cf.CGEventCreateMouseEvent(None, kMove, pt, 0)
+        elif t in ("click", "doubleclick"):
+            btn = e.get("button", "left")
+            dn, up = (kRDn, kRUp) if btn == "right" else (kLDn, kLUp)
+            ev1 = cf.CGEventCreateMouseEvent(None, dn, pt, 0)
+            ev2 = cf.CGEventCreateMouseEvent(None, up, pt, 0)
+            cf.CGEventPost(0, ev1); cf.CGEventPost(0, ev2)
+            cf.CFRelease(ev1); cf.CFRelease(ev2)
+            n += 1
+            continue
+        elif t == "scroll":
+            ev = cf.CGEventCreateScrollWheelEvent(
+                None, 1, 1, int(-float(e.get("dy", 0)) / 40))
+            cf.CGEventPost(0, ev); cf.CFRelease(ev)
+            n += 1
+            continue
+        elif t == "key":
+            _mac_key(str(e.get("key", "")), cf)
+            n += 1
+            continue
+        else:
+            continue
+        cf.CGEventPost(0, ev)
+        cf.CFRelease(ev)
+        n += 1
+    return n
+
+
+def _mac_key(key: str, cf) -> None:
+    vk = _MAC_VK.get(key)
+    if vk is None:
+        if len(key) == 1:
+            code = {"a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5,
+                    "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
+                    "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18,
+                    "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24,
+                    "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30,
+                    "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "l": 37,
+                    "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43,
+                    "/": 44, "n": 45, "m": 46, ".": 47, "`": 50,
+                    }.get(key.lower())
+            if code is None:
+                return
+            vk = code
+        else:
+            return
+    ev = cf.CGEventCreateKeyboardEvent(None, vk, True)
+    cf.CGEventPost(0, ev); cf.CFRelease(ev)
+    ev = cf.CGEventCreateKeyboardEvent(None, vk, False)
+    cf.CGEventPost(0, ev); cf.CFRelease(ev)
+
+
+def _inject_safe(events: list, args: dict) -> int:
+    with _DpiAware():
+        return _inject_events(events, args)
+
+
+async def op_screen_input(ctx: AgentContext, args: dict) -> dict:
+    """Remote-control events — pointer moves/clicks/scrolls and keys —
+    executed off the event loop. Cloud enforces consent before this op is
+    ever dispatched to the machine."""
+    events = args.get("events")
+    if not isinstance(events, list) or not events:
+        raise OpDenied("events must be a non-empty list")
+    try:
+        applied = await asyncio.to_thread(_inject_safe, events[:100], args)
+    except OpDenied:
+        raise
+    except Exception as exc:
+        raise OpDenied(f"input injection failed: {exc}")
+    return {"applied": applied}
+
+
 HANDLERS: dict[str, Callable[[AgentContext, dict], Awaitable[dict]]] = {
     "browse_folder": op_browse_folder,
     "search_files": op_search_files,
@@ -920,6 +1147,7 @@ HANDLERS: dict[str, Callable[[AgentContext, dict], Awaitable[dict]]] = {
     "compress_image": op_compress_image,
     "open_file": op_open_file,
     "screenshot": op_screenshot,
+    "screen_input": op_screen_input,
     "lan_receive": op_lan_receive,
     "lan_push": op_lan_push,
 }

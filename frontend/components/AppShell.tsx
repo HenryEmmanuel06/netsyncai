@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, Eye, Folders, FolderSync, LayoutGrid, Monitor, MonitorPlay,
+  ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, Eye, Folders, FolderSync, LayoutGrid, Monitor, MonitorPlay, MousePointer2,
   History, Settings, ShieldCheck, LogOut, Boxes, Search, HardDrive, Menu, Sparkles, X, Zap,
 } from "lucide-react";
 import { apiFetch, API_URL } from "@/lib/api";
@@ -172,7 +172,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // someone is watching on my devices
   const [scrSess, setScrSess] = useState<{
     id: string; status: string; kind?: string;
-    viewer_id: string; owner_id: string;
+    viewer_id: string; owner_id: string; control?: string;
     viewer_email?: string; owner_email?: string;
     device_id: string; device_name?: string; expires_at?: string | null;
   }[]>([]);
@@ -261,6 +261,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         && s.viewer_id === auth.userId);
   const scrWatched = scrSess.filter(
     (s) => s.status === "active" && s.owner_id === auth.userId);
+  // someone asked to take remote control of one of my devices
+  const scrCtrl = scrSess.filter(
+    (s) => s.status === "active" && s.owner_id === auth.userId
+        && s.control === "pending");
   // sessions where I'm the one watching — kept reachable after the viewer
   // closes (skip expired rows the server hasn't swept yet)
   const scrViewing = scrSess.filter(
@@ -289,6 +293,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         method: "DELETE" });
     } catch { /* already finished */ }
     setScrSess((xs) => xs.filter((x) => x.id !== id));
+  }
+
+  async function respondControl(id: string, approve: boolean) {
+    try {
+      await apiFetch(`/api/v1/screen-sessions/${id}/control-respond`,
+        auth.token!,
+        { method: "POST", body: JSON.stringify({ approve }) });
+    } catch { /* already resolved */ }
+    setScrSess((xs) => xs.map((x) => x.id === id
+      ? { ...x, control: approve ? "granted" : "denied" } : x));
   }
 
   useEffect(() => {
@@ -537,7 +551,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-xs font-medium">
-                    {scrWatched[0].viewer_email ?? "A colleague"} is watching
+                    {scrWatched[0].viewer_email ?? "A colleague"}
+                    {scrWatched[0].control === "granted"
+                      ? " is controlling"
+                      : " is watching"}
                   </p>
                   <p className="truncate text-[11px] text-[var(--color-text-dim)]">
                     {scrWatched[0].device_name ?? "your screen"}
@@ -583,8 +600,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {" is offering to show you their screen."}
             </p>
             <p className="mt-2 text-xs leading-relaxed text-[var(--color-text-dim)]">
-              Live view only — you can't control anything. The share runs for
-              up to 60 minutes and either of you can end it anytime.
+              Live view to start — you'd approve remote control separately
+              if they ask. The share runs up to 60 minutes and either of
+              you can end it anytime.
             </p>
             <div className="mt-4 flex gap-2">
               <button className="btn btn-ghost flex-1"
@@ -594,6 +612,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button className="btn btn-primary flex-1"
                 onClick={() => respondScreen(scrOffers[0].id, true)}>
                 <Eye size={14} /> Watch
+              </button>
+            </div>
+          </Modal>
+        )}
+
+        {/* remote-control ask — they can already watch; this upgrades it
+            to real input on my machine, so it needs an explicit yes */}
+        {scrCtrl.length > 0 && auth.token && (
+          <Modal title="Remote-control request"
+            icon={<MonitorPlay size={18} />}
+            onClose={() => respondControl(scrCtrl[0].id, false)}>
+            <p className="text-sm">
+              <span className="font-medium">{scrCtrl[0].viewer_email ?? "A colleague"}</span>
+              {" wants to "}
+              <span className="font-medium">control</span>
+              {" your screen on "}
+              <span className="font-medium">{scrCtrl[0].device_name ?? "this computer"}</span>.
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--color-text-dim)]">
+              They'll be able to move the mouse, click, and type — as if
+              sitting at this PC. Declining keeps them on view-only.
+            </p>
+            <div className="mt-4 flex gap-2">
+              <button className="btn btn-ghost flex-1"
+                onClick={() => respondControl(scrCtrl[0].id, false)}>
+                View only
+              </button>
+              <button className="btn btn-primary flex-1"
+                onClick={() => respondControl(scrCtrl[0].id, true)}>
+                <MousePointer2 size={14} /> Allow control
               </button>
             </div>
           </Modal>
@@ -616,8 +664,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <span className="font-medium">{scrPending[0].device_name ?? "this computer"}</span>.
             </p>
             <p className="mt-2 text-xs leading-relaxed text-[var(--color-text-dim)]">
-              It's a live view only — they can't control anything, and you can
-              stop it anytime from the watched indicator in the header.
+              It starts as a live view only — if they ask for remote
+              control you'll get a separate yes/no ask. You can stop it
+              anytime from the watched indicator.
             </p>
             <div className="mt-4 flex gap-2">
               <button className="btn btn-ghost flex-1"

@@ -276,6 +276,14 @@ class DeviceStore(Protocol):
         ttl_s: float) -> bool: ...
     async def end_screen_session(
         self, session_id: str, by_owner: bool) -> bool: ...
+    async def request_control(
+        self, viewer_id: str, session_id: str) -> dict | None:
+        """Viewer asks for remote control — marks control pending."""
+        ...
+    async def respond_control(
+        self, owner_id: str, session_id: str, approve: bool) -> dict | None:
+        """Owner answers the control ask — granted or denied."""
+        ...
     async def active_screen_session(
         self, viewer_id: str, device_id: str,
         session_id: str | None = None) -> dict | None: ...
@@ -1235,8 +1243,29 @@ class InMemoryDeviceStore:
                "kind": kind,
                "status": "pending", "created_at": time.time(),
                "responded_at": None, "expires_at": None, "ended_at": None}
+        row["control"] = "none"
         self._scr()[row["id"]] = row
         return row
+
+    async def request_control(
+        self, viewer_id: str, session_id: str) -> dict | None:
+        s = self._scr().get(session_id)
+        if (not s or s["viewer_id"] != viewer_id
+                or s["status"] != "active"):
+            return None
+        if s["control"] == "granted":
+            return s
+        s["control"] = "pending"
+        return s
+
+    async def respond_control(
+        self, owner_id: str, session_id: str, approve: bool) -> dict | None:
+        s = self._scr().get(session_id)
+        if (not s or s["owner_id"] != owner_id
+                or s["control"] != "pending"):
+            return None
+        s["control"] = "granted" if approve else "denied"
+        return s
 
     async def get_screen_session(self, session_id: str) -> dict | None:
         return self._scr().get(session_id)

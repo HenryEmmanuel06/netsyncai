@@ -1505,6 +1505,37 @@ class SupabaseDeviceStore:
         r.raise_for_status()
         return r.json()[0]
 
+    async def request_control(
+        self, viewer_id: str, session_id: str) -> dict | None:
+        r = await self._client.patch(
+            "/screen_sessions",
+            params={"id": f"eq.{session_id}", "viewer_id": f"eq.{viewer_id}",
+                    "status": "eq.active",
+                    "control": "in.(none,denied)"},
+            headers={"Prefer": "return=representation"},
+            json={"control": "pending"},
+        )
+        r.raise_for_status()
+        rows = r.json()
+        if rows:
+            return rows[0]
+        s = await self.get_screen_session(session_id)
+        # already granted is a valid "yes" — stale writes aren't
+        return s if s and s["control"] == "granted" else None
+
+    async def respond_control(
+        self, owner_id: str, session_id: str, approve: bool) -> dict | None:
+        r = await self._client.patch(
+            "/screen_sessions",
+            params={"id": f"eq.{session_id}", "owner_id": f"eq.{owner_id}",
+                    "control": "eq.pending"},
+            headers={"Prefer": "return=representation"},
+            json={"control": "granted" if approve else "denied"},
+        )
+        r.raise_for_status()
+        rows = r.json()
+        return rows[0] if rows else None
+
     async def get_screen_session(self, session_id: str) -> dict | None:
         r = await self._client.get(
             "/screen_sessions", params={"id": f"eq.{session_id}"})
