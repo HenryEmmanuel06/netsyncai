@@ -919,6 +919,24 @@ async def op_screenshot(ctx: AgentContext, args: dict) -> dict:
 # desktop. Consent already happened in the cloud — if this op runs, the
 # owner allowed it.
 
+_WIN_HELD: set[int] = set()   # VKs held via remote keydown
+_WIN_PMODS: set[int] = set()  # VKs held via pointer/scroll event flags
+
+
+def _win_held() -> set[int]:
+    return _WIN_HELD
+
+
+def _win_pmods() -> set[int]:
+    return _WIN_PMODS
+
+
+# letters/digits → their VK, for modifier chords (Ctrl+C etc.) — a unicode
+# send can't participate in a chord, it just types the letter
+_CHAR_VK: dict[str, int] = {**{chr(c): 0x41 + i for i, c in enumerate(range(ord("A"), ord("Z") + 1))},
+                            **{str(d): 0x30 + d for d in range(10)}}
+
+
 _VK = {  # browser key names → Windows virtual keys
     "Enter": 0x0D, "Backspace": 0x08, "Tab": 0x09, "Escape": 0x1B,
     "Delete": 0x2E, "Home": 0x24, "End": 0x23, "PageUp": 0x21,
@@ -974,9 +992,29 @@ def _inject_events(events: list, args: dict) -> int:
         u32 = ctypes.windll.user32
         BUTTONS = {"left": (0x0002, 0x0004), "right": (0x0008, 0x0010),
                    "middle": (0x0020, 0x0040)}
+        held = _win_held()          # VKs held by remote keydown
+        pmods = _win_pmods()        # VKs held by pointer/scroll flags
+
+        def sync_mods(e):
+            """Reconcile flag modifiers with the remote side — press ones
+            newly flagged, release ones dropped. Lives across batches so
+            Ctrl+wheel zoom and Shift+click-drag work."""
+            for flag, mvk in (("ctrl", 0x11), ("alt", 0x12),
+                              ("shift", 0x10), ("meta", 0x5B)):
+                if e.get(flag):
+                    if mvk not in held and mvk not in pmods:
+                        u32.keybd_event(mvk, 0, 0, 0)
+                    pmods.add(mvk)
+                elif mvk in pmods:
+                    pmods.discard(mvk)
+                    if mvk not in held:
+                        u32.keybd_event(mvk, 0, 0x0002, 0)
+
         for e in events:
             t = e.get("t")
             x, y = px(e)
+            if t != "keyup" and t != "release_all":
+                sync_mods(e)
             if t == "move":
                 u32.SetCursorPos(x, y)
             elif t in ("click", "doubleclick", "down", "up"):
@@ -996,29 +1034,43 @@ def _inject_events(events: list, args: dict) -> int:
                 u32.SetCursorPos(x, y)
                 dy = float(e.get("dy", 0))
                 if dy:
-                    # wheel delta is 120/detent; scroll follows content
                     u32.mouse_event(0x0800, 0, 0,
                                     int(round(-dy / 40) * 120), 0)
                 dx = float(e.get("dx", 0))
                 if dx:
                     u32.mouse_event(0x01000, 0, 0,
                                     int(round(dx / 40) * 120), 0)
-            elif t == "key":
+            elif t == "keydown":
                 key = str(e.get("key", ""))
-                mods = ([0x11] if e.get("ctrl") else []) \
-                     + ([0x12] if e.get("alt") else []) \
-                     + ([0x10] if e.get("shift") else [])
-                for mvk in mods:
-                    u32.keybd_event(mvk, 0, 0, 0)       # hold modifiers
+                vk = _VK.get(key)
+                if (vk is None and len(key) == 1
+                        and (e.get("ctrl") or e.get("alt") or e.get("meta"))):
+                    # chords like Ctrl+C need a real VK, not a unicode char
+                    vk = _CHAR_VK.get(key.upper())
+                if vk is not None:
+                    u32.keybd_event(vk, 0, 0, 0)
+                    held.add(vk)      # stays down until keyup
+                elif len(key) == 1:
+                    _send_unicode(key)  # characters can't be "held"
+            elif t == "keyup":
+                vk = _VK.get(str(e.get("key", "")))
+                if vk is not None and vk in held:
+                    held.discard(vk)
+                    u32.keybd_event(vk, 0, 0x0002, 0)
+            elif t == "key":
+                # legacy single-shot path (older viewers): tap with mods
+                key = str(e.get("key", ""))
                 vk = _VK.get(key)
                 if vk is not None:
                     u32.keybd_event(vk, 0, 0, 0)
                     u32.keybd_event(vk, 0, 0x0002, 0)
                 elif len(key) == 1:
-                    # Unicode send — no layout guessing
                     _send_unicode(key)
-                for mvk in reversed(mods):
-                    u32.keybd_event(mvk, 0, 0x0002, 0)  # release
+            elif t == "release_all":
+                for vk in list(held) + list(pmods):
+                    u32.keybd_event(vk, 0, 0x0002, 0)
+                held.clear()
+                pmods.clear()
             n += 1
         return n
 
@@ -1075,8 +1127,21 @@ def _inject_mac(events: list, px) -> int:
     class P(ctypes.Structure):
         _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
 
-    kHID, kPost = 0, 0   # kCGHIDEventTap
+    kPost = 0   # kCGHIDEventTap
     kMove, kLDn, kLUp, kRDn, kRUp = 5, 1, 2, 3, 4
+    # CGEventSetFlags modifier masks — applied directly to each event so
+    # chords (Ctrl+drag, Shift+click, Cmd+wheel) need no held key state
+    MODF = {"shift": 0x20000, "ctrl": 0x40000, "alt": 0x80000,
+            "meta": 0x100000}
+
+    def flags(e):
+        m = 0
+        for f, v in MODF.items():
+            if e.get(f):
+                m |= v
+        return m
+
+    held = _mac_held()
     n = 0
     for e in events:
         t = e.get("t")
@@ -1084,17 +1149,20 @@ def _inject_mac(events: list, px) -> int:
         pt = P(x, y)
         if t == "move":
             ev = cf.CGEventCreateMouseEvent(None, kMove, pt, 0)
+            cf.CGEventSetFlags(ev, flags(e))
         elif t in ("down", "up"):
             btn = e.get("button", "left")
             et = kRDn if (btn == "right" and t == "down") else \
                  kRUp if (btn == "right" and t == "up") else \
                  kLDn if t == "down" else kLUp
             ev = cf.CGEventCreateMouseEvent(None, et, pt, 0)
+            cf.CGEventSetFlags(ev, flags(e))
         elif t in ("click", "doubleclick"):
             btn = e.get("button", "left")
             dn, up = (kRDn, kRUp) if btn == "right" else (kLDn, kLUp)
             ev1 = cf.CGEventCreateMouseEvent(None, dn, pt, 0)
             ev2 = cf.CGEventCreateMouseEvent(None, up, pt, 0)
+            cf.CGEventSetFlags(ev1, flags(e)); cf.CGEventSetFlags(ev2, flags(e))
             cf.CGEventPost(kPost, ev1); cf.CGEventPost(kPost, ev2)
             cf.CFRelease(ev1); cf.CFRelease(ev2)
             n += 1
@@ -1102,11 +1170,29 @@ def _inject_mac(events: list, px) -> int:
         elif t == "scroll":
             ev = cf.CGEventCreateScrollWheelEvent(
                 None, 1, 1, int(-float(e.get("dy", 0)) / 40))
+            cf.CGEventSetFlags(ev, flags(e))
             cf.CGEventPost(kPost, ev); cf.CFRelease(ev)
             n += 1
             continue
+        elif t == "keydown":
+            _mac_key(str(e.get("key", "")), cf, e, held, down=True)
+            n += 1
+            continue
+        elif t == "keyup":
+            _mac_key(str(e.get("key", "")), cf, e, held, down=False)
+            n += 1
+            continue
         elif t == "key":
-            _mac_key(str(e.get("key", "")), cf)
+            # legacy single-shot: tap with flag modifiers attached
+            _mac_key(str(e.get("key", "")), cf, e, held, down=True)
+            _mac_key(str(e.get("key", "")), cf, e, held, down=False)
+            n += 1
+            continue
+        elif t == "release_all":
+            for k in list(held):
+                ev = cf.CGEventCreateKeyboardEvent(None, k, False)
+                cf.CGEventPost(kPost, ev); cf.CFRelease(ev)
+            held.clear()
             n += 1
             continue
         else:
@@ -1124,30 +1210,48 @@ _MAC_VK = {"Enter": 36, "Tab": 48, "Backspace": 51, "Escape": 53,
            "Control": 59, "Alt": 58, "Meta": 55}
 
 
-def _mac_key(key: str, cf) -> None:
-    import ctypes
+_MAC_HELD: set[int] = set()   # CGKeyCodes held via remote keydown
+
+
+def _mac_held() -> set[int]:
+    return _MAC_HELD
+
+
+# letters/digits → macOS keycodes for modifier chords (Cmd+C etc.)
+_MAC_CHAR = {"a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5,
+             "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
+             "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18,
+             "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24,
+             "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30,
+             "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "l": 37,
+             "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43,
+             "/": 44, "n": 45, "m": 46, ".": 47, "`": 50}
+
+
+def _mac_flags(e) -> int:
+    m = 0
+    for f, v in (("shift", 0x20000), ("ctrl", 0x40000),
+                 ("alt", 0x80000), ("meta", 0x100000)):
+        if e.get(f):
+            m |= v
+    return m
+
+
+def _mac_key(key: str, cf, e, held: set[int], down: bool) -> None:
     vk = _MAC_VK.get(key)
+    if vk is None and len(key) == 1:
+        vk = _MAC_CHAR.get(key.lower())
     if vk is None:
-        if len(key) == 1:
-            # letters/digits: use a stable US-layout keycode + char mapping
-            code = {"a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5,
-                    "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
-                    "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18,
-                    "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24,
-                    "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30,
-                    "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "l": 37,
-                    "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43,
-                    "/": 44, "n": 45, "m": 46, ".": 47, "`": 50,
-                    }.get(key.lower())
-            if code is None:
-                return
-            vk = code
-        else:
-            return
-    ev = cf.CGEventCreateKeyboardEvent(None, vk, True)
-    cf.CGEventPost(0, ev); cf.CFRelease(ev)
-    ev = cf.CGEventCreateKeyboardEvent(None, vk, False)
-    cf.CGEventPost(0, ev); cf.CFRelease(ev)
+        return
+    ev = cf.CGEventCreateKeyboardEvent(None, vk, down)
+    if ev:
+        cf.CGEventSetFlags(ev, _mac_flags(e))
+        cf.CGEventPost(0, ev)
+        cf.CFRelease(ev)
+    if down:
+        held.add(vk)
+    else:
+        held.discard(vk)
 
 
 def _inject_safe(events: list, args: dict) -> int:

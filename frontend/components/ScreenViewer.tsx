@@ -363,6 +363,17 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     evQueue.current.push(ev);
   }
 
+  /** modifier flags on pointer/scroll events — Ctrl+wheel zoom,
+   *  Shift+click select, Alt+drag, etc. */
+  function mods(e: React.PointerEvent | React.MouseEvent | React.WheelEvent | KeyboardEvent) {
+    const m: Record<string, boolean> = {};
+    if (e.ctrlKey) m.ctrl = true;
+    if (e.altKey) m.alt = true;
+    if (e.shiftKey) m.shift = true;
+    if (e.metaKey) m.meta = true;
+    return m;
+  }
+
   /* touch gesture handling — tap=click, drag=drag, hold=right-click,
    * two-finger swipe=scroll */
   function onPointerDownTouch(e: React.PointerEvent, relFn: () => { x: number; y: number }) {
@@ -438,13 +449,15 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   function onKbInput(e: React.ChangeEvent<HTMLInputElement>) {
     const st = touchState.current;
     const v = e.target.value;
+    const tap = (key: string) => {
+      pushEvent({ t: "keydown", key });
+      pushEvent({ t: "keyup", key });
+    };
     if (v.length > st.prevVal.length) {
-      for (const ch of v.slice(st.prevVal.length))
-        pushEvent({ t: "key", key: ch });
+      for (const ch of v.slice(st.prevVal.length)) tap(ch);
     } else {
       const n = st.prevVal.length - v.length;
-      for (let i = 0; i < n; i++)
-        pushEvent({ t: "key", key: "Backspace" });
+      for (let i = 0; i < n; i++) tap("Backspace");
     }
     st.prevVal = v;
   }
@@ -481,20 +494,54 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     }
   }
 
+  const wasControlling = useRef(false);
+
   useEffect(() => {
-    if (!controlling) return;
+    if (!controlling) {
+      // anything held on the remote side must come back up — a stuck
+      // Shift/Ctrl/Alt would break the next session (and the owner's PC)
+      if (wasControlling.current) {
+        wasControlling.current = false;
+        evQueue.current.push({ t: "release_all" });
+        void flush();
+      }
+      return;
+    }
+    wasControlling.current = true;
     const t = setInterval(() => void flush(), 90);
-    // keys while controlling — modifiers are sent as part of the key event
-    const onKey = (e: KeyboardEvent) => {
+    // real keydown/keyup so held keys (Shift-drag, Ctrl held while you
+    // click several files) behave like a physical keyboard — the agent
+    // keeps them down until the matching keyup
+    const heldKeys = new Set<string>();
+    const onDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") return;       // Esc still leaves the viewer
       e.preventDefault();
       e.stopPropagation();
-      pushEvent({ t: "key", key: e.key,
-                  ctrl: e.ctrlKey || e.metaKey, alt: e.altKey,
-                  shift: e.shiftKey });
+      if (e.repeat && heldKeys.has(e.key)) return;   // OS auto-repeat — don't re-send
+      heldKeys.add(e.key);
+      pushEvent({ t: "keydown", key: e.key, ...mods(e) });
     };
-    window.addEventListener("keydown", onKey, true);
-    return () => { clearInterval(t); window.removeEventListener("keydown", onKey, true); };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.key === "Escape") return;
+      e.preventDefault();
+      heldKeys.delete(e.key);
+      pushEvent({ t: "keyup", key: e.key });
+    };
+    // beforeunload: a stray Ctrl+W would close the tab mid-control —
+    // leave keys physically held on the remote PC
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    window.addEventListener("keydown", onDown, true);
+    window.addEventListener("keyup", onUp, true);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("keydown", onDown, true);
+      window.removeEventListener("keyup", onUp, true);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controlling, device.id, token, monitor, sessionId]);
 
@@ -665,7 +712,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                     onPointerMoveTouch(e, () => rel(e, e.currentTarget));
                     return;
                   }
-                  pushEvent({ t: "move", ...rel(e, e.currentTarget) });
+                  pushEvent({ t: "move", ...mods(e), ...rel(e, e.currentTarget) });
                 }}
                 onPointerDown={(e) => {
                   if (!controlling) return;
@@ -675,15 +722,26 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                     return;
                   }
                   pushEvent({
-                    t: e.detail >= 2 ? "doubleclick" : "click",
+                    t: "down",
                     button: e.button === 2 ? "right" : e.button === 1 ? "middle" : "left",
-                    ...rel(e, e.currentTarget),
+                    ...mods(e), ...rel(e, e.currentTarget),
                   });
                 }}
                 onPointerUp={(e) => {
-                  if (!controlling || e.pointerType !== "touch") return;
-                  onPointerUpTouch(e, () => rel(e, e.currentTarget));
+                  if (!controlling) return;
+                  if (e.pointerType === "touch") {
+                    onPointerUpTouch(e, () => rel(e, e.currentTarget));
+                    return;
+                  }
+                  // real up, not a synthetic click — the remote app sees
+                  // the same press duration the user performed, so
+                  // click-and-hold / marquee-select works
+                  pushEvent({ t: "up",
+                              button: e.button === 2 ? "right" : e.button === 1 ? "middle" : "left",
+                              ...mods(e), ...rel(e, e.currentTarget) });
                 }}
+                /* no onDoubleClick needed — the down/up pairs above let
+                 * the remote OS detect the double-click itself */
                 onPointerCancel={(e) => {
                   const st = touchState.current;
                   delete st.down[e.pointerId];
@@ -691,7 +749,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 onWheel={(e) => {
                   if (!controlling) return;
                   pushEvent({ t: "scroll", dx: e.deltaX, dy: e.deltaY,
-                              ...rel(e, e.currentTarget) });
+                              ...mods(e), ...rel(e, e.currentTarget) });
                 }} />
             </div>
             {controlling && (
@@ -711,7 +769,11 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 defaultValue=""
                 onChange={onKbInput}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") { pushEvent({ t: "key", key: "Enter" }); e.preventDefault(); }
+                  if (e.key === "Enter") {
+                    pushEvent({ t: "keydown", key: "Enter" });
+                    pushEvent({ t: "keyup", key: "Enter" });
+                    e.preventDefault();
+                  }
                 }}
                 autoComplete="off" autoCorrect="off" autoCapitalize="off"
                 spellCheck={false}
