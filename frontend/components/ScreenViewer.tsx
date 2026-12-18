@@ -90,10 +90,14 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   const evQueue = useRef<Record<string, unknown>[]>([]);
   /** live touch pointers — drives tap/drag/long-press/two-finger-scroll */
   const touchState = useRef<{
-    down: Record<number, { x: number; y: number; t: number }>;
+    down: Record<number, { x: number; y: number; t: number;
+                           img: { x: number; y: number }; snap?: boolean;
+                           moved?: boolean }>;
     longPress?: ReturnType<typeof setTimeout>;
     scrolling: boolean;
     lastMid?: { x: number; y: number };
+    /** last clean tap's image coords + time — double-tap snapping */
+    lastTap?: { img: { x: number; y: number }; t: number };
     prevVal: string;
   }>({ down: {}, scrolling: false, prevVal: "" });
   const kbRef = useRef<HTMLInputElement | null>(null);
@@ -485,15 +489,27 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
    * two-finger swipe=scroll */
   function onPointerDownTouch(e: React.PointerEvent, relFn: () => { x: number; y: number }) {
     const st = touchState.current;
-    st.down[e.pointerId] = { x: e.clientX, y: e.clientY, t: Date.now() };
+    const rec = { x: e.clientX, y: e.clientY, t: Date.now(),
+                  img: relFn() };
+    // double-tap → snap to the first tap's exact image coords. Windows
+    // only treats two clicks as a double-click when they land within
+    // ~4px — after frame scaling, finger drift always exceeds that,
+    // so without snapping it registers as two separate clicks and
+    // double-tap word-select never fires
+    if (st.lastTap && Date.now() - st.lastTap.t < 450) {
+      rec.img = st.lastTap.img;
+      rec.snap = true;
+      st.lastTap = undefined;
+    }
+    st.down[e.pointerId] = rec;
     const ids = Object.keys(st.down).map(Number);
     if (ids.length === 1) {
       // potential long-press → right click; tap → down/up pair below
-      pushEvent({ t: "down", button: "left", ...relFn() });
+      pushEvent({ t: "down", button: "left", ...rec.img });
       st.longPress = setTimeout(() => {
         if (!st.scrolling && st.down[e.pointerId]) {
-          pushEvent({ t: "up", button: "left", ...relFn() });
-          pushEvent({ t: "click", button: "right", ...relFn() });
+          pushEvent({ t: "up", button: "left", ...rec.img });
+          pushEvent({ t: "click", button: "right", ...rec.img });
           delete st.down[e.pointerId];
         }
       }, 600);
@@ -501,7 +517,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
       // second finger → cancel the left-drag, switch to scroll
       if (st.longPress) clearTimeout(st.longPress);
       if (!st.scrolling) {
-        pushEvent({ t: "up", button: "left", ...relFn() });
+        pushEvent({ t: "up", button: "left", ...rec.img });
         st.scrolling = true;
       }
       st.lastMid = undefined;
@@ -532,7 +548,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
       return;
     }
     rec.x = e.clientX; rec.y = e.clientY;
-    if (moved > 2) pushEvent({ t: "move", ...relFn() });
+    if (moved > 2) { rec.moved = true; pushEvent({ t: "move", ...relFn() }); }
   }
 
   function onPointerUpTouch(e: React.PointerEvent, relFn: () => { x: number; y: number }) {
@@ -545,7 +561,13 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
       return;
     }
     if (!rec) return;
-    pushEvent({ t: "up", button: "left", ...relFn() });
+    // a snapped double-tap releases at the snapped spot too — same pixel
+    // or the remote OS won't pair the clicks
+    pushEvent({ t: "up", button: "left",
+                ...(rec.snap ? rec.img : relFn()) });
+    // remember clean taps — a second tap nearby in ~450ms is a double-tap
+    if (!rec.moved && Date.now() - rec.t < 400)
+      st.lastTap = { img: rec.img, t: Date.now() };
     // re-assert focus — taps inside a caret-active field keep the phone
     // keyboard alive; when the remote blurs, the caret flag flip blurs
     // this input instead and the keyboard hides itself
