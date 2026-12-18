@@ -78,6 +78,15 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   const [control, setControl] = useState<"none" | "pending" | "granted" | "denied">("none");
   const [controlling, setControlling] = useState(false);
   const [ctrlMsg, setCtrlMsg] = useState<string | null>(null);
+  /** control pill self-minimizes after a few seconds — covering the
+   *  remote taskbar made bottom-of-screen things unclickable */
+  const [pillMin, setPillMin] = useState(false);
+  useEffect(() => {
+    if (!controlling) { setPillMin(false); return; }
+    setPillMin(false);
+    const t = setTimeout(() => setPillMin(true), 4000);
+    return () => clearTimeout(t);
+  }, [controlling]);
   /** last frame's pixel size — pointer coords map through it */
   const frameWH = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   /** visible viewport — shrinks when the phone keyboard opens so the
@@ -986,13 +995,25 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                   className={kbOpen ? "text-[var(--color-accent)]" : ""} />
               </button>
             )}
+            {/* control pill — shows for a few seconds, then shrinks to a
+             *  thin edge strip so it never covers the remote taskbar;
+             *  tapping the strip brings the label back */}
             {controlling && (
-              <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-[rgba(139,92,246,0.5)] bg-[rgba(20,14,40,0.85)] px-3.5 py-1.5 text-[11px] text-[var(--color-accent)] shadow-lg backdrop-blur">
-                <span className="flex items-center gap-1.5">
-                  <Keyboard size={11} /> You are controlling {device.name}
-                  — Esc to stop
-                </span>
-              </div>
+              <button
+                className={`absolute bottom-0 left-1/2 -translate-x-1/2 transition-all duration-500 ${
+                  pillMin
+                    ? "h-1.5 w-24 rounded-t-full bg-[rgba(139,92,246,0.7)]"
+                    : "mb-3 rounded-full border border-[rgba(139,92,246,0.5)] bg-[rgba(20,14,40,0.85)] px-3.5 py-1.5 text-[11px] text-[var(--color-accent)] shadow-lg backdrop-blur"
+                }`}
+                title={pillMin ? "Controlling — tap to show" : undefined}
+                onClick={() => setPillMin(false)}>
+                {!pillMin && (
+                  <span className="flex items-center gap-1.5">
+                    <Keyboard size={11} /> You are controlling {device.name}
+                    — Esc to stop
+                  </span>
+                )}
+              </button>
             )}
             {controlling && (
               /* invisible — its only job is to hold focus so the phone's
