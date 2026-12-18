@@ -440,7 +440,9 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     st.prevVal = v;
   }
 
-  const flush = useRef(async () => {
+  // a plain function, NOT a ref — a ref would freeze the first-render
+  // monitor/session values and send input to the wrong display
+  async function flush() {
     if (!evQueue.current.length) return;
     const events = evQueue.current.splice(0);
     try {
@@ -468,11 +470,11 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
           : msg);
       }
     }
-  });
+  }
 
   useEffect(() => {
     if (!controlling) return;
-    const t = setInterval(() => void flush.current(), 90);
+    const t = setInterval(() => void flush(), 90);
     // keys while controlling — modifiers are sent as part of the key event
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") return;       // Esc still leaves the viewer
