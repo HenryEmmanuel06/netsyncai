@@ -689,10 +689,10 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
           title={hdrCollapsed ? "Show controls" : "Hide controls — more screen"}
           onClick={() => {
             setHdrCollapsed((c) => !c);
-            // the layout shift drops the focused input → OS dismisses
-            // the keyboard; re-assert it once the DOM settles
-            if (kbOpenRef.current)
-              setTimeout(() => kbRef.current?.focus(), 80);
+            // refocus synchronously — inside the gesture, so iOS accepts
+            // it; a setTimeout here loses the gesture context and the
+            // keyboard stays dead (that's what broke before)
+            if (kbOpenRef.current) kbRef.current?.focus();
           }}>
           {hdrCollapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
         </button>
@@ -948,7 +948,10 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 autoComplete="off" autoCorrect="off" autoCapitalize="off"
                 spellCheck={false}
                 aria-label="remote keyboard"
-                className="absolute bottom-1 left-1/2 h-px w-px -translate-x-1/2 border-0 bg-transparent text-transparent opacity-[0.02] outline-none caret-transparent" />
+                /* fixed to the VIEWPORT, not the frame — a moving input
+                 * (header collapse, keyboard squash) makes the OS drop
+                 * it and the keyboard dies */
+                className="fixed bottom-0 left-1/2 h-px w-px -translate-x-1/2 border-0 bg-transparent text-transparent opacity-[0.02] outline-none caret-transparent" />
             )}
             {ctrlMsg && (
               <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-[rgba(17,17,19,0.9)] px-3.5 py-1.5 text-[11px] text-[var(--color-text-dim)] shadow-lg backdrop-blur">
