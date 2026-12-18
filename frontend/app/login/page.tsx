@@ -48,6 +48,24 @@ export default function LoginPage() {
     }
   }
 
+  async function forgot() {
+    const supabase = getSupabaseBrowser();
+    if (!supabase) return;
+    if (!email) {
+      setMessage("Enter your email first, then tap Forgot password.");
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/reset-password`,
+    });
+    setBusy(false);
+    setMessage(error
+      ? error.message
+      : "Reset link sent — check your email (and spam).");
+  }
+
   return (
     <main className="flex min-h-screen items-center justify-center p-8">
       <form onSubmit={submit} className="card w-full max-w-sm space-y-4 p-7">
@@ -76,6 +94,14 @@ export default function LoginPage() {
           onChange={(e) => setPassword(e.target.value)}
           className="input w-full"
         />
+        {mode === "signin" && (
+          <div className="-mt-1 text-right">
+            <button type="button" onClick={forgot}
+              className="text-xs text-[var(--color-text-dim)] hover:text-[var(--color-accent)]">
+              Forgot password?
+            </button>
+          </div>
+        )}
         {message && (
           <p className="text-sm text-[var(--color-text-dim)]">{message}</p>
         )}
