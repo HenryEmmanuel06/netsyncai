@@ -687,7 +687,13 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
         )}
         <button className="icon-btn shrink-0"
           title={hdrCollapsed ? "Show controls" : "Hide controls — more screen"}
-          onClick={() => setHdrCollapsed((c) => !c)}>
+          onClick={() => {
+            setHdrCollapsed((c) => !c);
+            // the layout shift drops the focused input → OS dismisses
+            // the keyboard; re-assert it once the DOM settles
+            if (kbOpenRef.current)
+              setTimeout(() => kbRef.current?.focus(), 80);
+          }}>
           {hdrCollapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
         </button>
         {!hdrCollapsed && (
