@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Camera, Keyboard, MonitorOff, MonitorPlay, MousePointer2, Pause, PictureInPicture2, Play, Square, X } from "lucide-react";
+import { Camera, Keyboard, MonitorOff, MonitorPlay, MousePointer2, Move, Pause, PictureInPicture2, Play, Square, X } from "lucide-react";
 import { apiFetch, apiResponse } from "@/lib/api";
 import { ConfirmDialog, Dropdown, Modal, Spinner } from "@/components/ui";
 import type { Device } from "@/types";
@@ -96,6 +96,18 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   const [kbOpen, setKbOpen] = useState(true);
   const kbOpenRef = useRef(true);
   kbOpenRef.current = kbOpen;
+  /** pan & zoom mode — finger gestures move the VIEW instead of the
+   *  remote cursor, so you can zoom into a button and hit it reliably */
+  const [navMode, setNavMode] = useState(false);
+  const navModeRef = useRef(false);
+  navModeRef.current = navMode;
+  const [view, setView] = useState({ s: 1, x: 0, y: 0 });
+  const viewRef = useRef(view);
+  const navPts = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ d0: number; mx: number; my: number;
+    s: number; x: number; y: number } | null>(null);
+  const navTap = useRef<{ x: number; y: number; t: number;
+    moved: boolean } | null>(null);
   /** docked mini-window (Chrome's document Picture-in-Picture) — keeps the
    *  screen visible while the viewer browses other tabs */
   const [docked, setDocked] = useState(false);
@@ -381,6 +393,72 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     return m;
   }
 
+  /* ── pan & zoom (nav mode) ─────────────────────────────────────────
+   * 1 finger drag = pan view · 2 finger pinch = zoom · tap = remote click.
+   * rel() maps through the transformed rect, so clicks stay accurate at
+   * any zoom level. */
+  function setV(s: number, x: number, y: number) {
+    const v = { s: Math.min(4, Math.max(1, s)),
+                x: s <= 1 ? 0 : Math.min(1200, Math.max(-1200, x)),
+                y: s <= 1 ? 0 : Math.min(900, Math.max(-900, y)) };
+    viewRef.current = v;
+    setView(v);
+  }
+
+  function onNavDown(e: React.PointerEvent) {
+    navPts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (navPts.current.size === 2) {
+      const [a, b] = [...navPts.current.values()];
+      pinchRef.current = {
+        d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+        mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2,
+        s: viewRef.current.s, x: viewRef.current.x, y: viewRef.current.y,
+      };
+      navTap.current = null;
+    } else if (navPts.current.size === 1) {
+      navTap.current = { x: e.clientX, y: e.clientY, t: Date.now(), moved: false };
+    }
+  }
+
+  function onNavMove(e: React.PointerEvent) {
+    const rec = navPts.current.get(e.pointerId);
+    if (!rec) return;
+    const dx = e.clientX - rec.x, dy = e.clientY - rec.y;
+    rec.x = e.clientX; rec.y = e.clientY;
+
+    if (pinchRef.current && navPts.current.size >= 2) {
+      const p = pinchRef.current;
+      const [a, b] = [...navPts.current.values()];
+      const d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      setV(p.s * (d / p.d0),
+           p.x + (mx - p.mx), p.y + (my - p.my));
+      return;
+    }
+    if (navPts.current.size === 1) {
+      // single-finger pan
+      const v = viewRef.current;
+      setV(v.s, v.x + dx, v.y + dy);
+      if (navTap.current &&
+          Math.hypot(e.clientX - navTap.current.x, e.clientY - navTap.current.y) > 10)
+        navTap.current.moved = true;
+    }
+  }
+
+  function onNavUp(e: React.PointerEvent, relFn: () => { x: number; y: number }) {
+    navPts.current.delete(e.pointerId);
+    if (navPts.current.size < 2) pinchRef.current = null;
+    const tap = navTap.current;
+    if (tap && e.pointerId &&
+        Object.keys(navPts.current).length === 0) navTap.current = null;
+    // a clean tap in nav mode = click the remote at that spot — that's
+    // the whole point: zoom in, then hit the tiny button reliably
+    if (tap && !tap.moved && Date.now() - tap.t < 500) {
+      pushEvent({ t: "down", button: "left", ...relFn() });
+      pushEvent({ t: "up", button: "left", ...relFn() });
+    }
+  }
+
   /* touch gesture handling — tap=click, drag=drag, hold=right-click,
    * two-finger swipe=scroll */
   function onPointerDownTouch(e: React.PointerEvent, relFn: () => { x: number; y: number }) {
@@ -641,6 +719,19 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                     className={control === "pending" ? "animate-pulse opacity-60" : ""} />
                 </button>
               )}
+              <button className="icon-btn"
+                title={navMode ? "Back to remote input"
+                      : "Pan & zoom — pinch to zoom, drag to pan, tap still clicks"}
+                onClick={() => setNavMode((n) => !n)}>
+                <Move size={15}
+                  className={navMode ? "text-[var(--color-accent)]" : ""} />
+              </button>
+              {view.s > 1 && (
+                <button className="rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--color-accent)] hover:bg-[var(--color-surface-2)]"
+                  title="Reset zoom" onClick={() => setV(1, 0, 0)}>
+                  {Math.round(view.s * 100)}%
+                </button>
+              )}
               {controlling && (
                 <button className="icon-btn"
                   title={kbOpen ? "Hide keyboard" : "Show keyboard — type on the remote PC"}
@@ -728,11 +819,20 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 width: "100%", height: "100%",
               }}>
               <img src={frame} alt={`${device.name} screen`}
-                style={controlling ? { cursor: CTRL_CURSOR } : undefined}
-                className={`max-h-full max-w-full select-none object-contain ${controlling ? "touch-none" : ""}`}
+                style={{
+                  cursor: controlling ? CTRL_CURSOR : undefined,
+                  transform: `scale(${view.s}) translate(${view.x}px, ${view.y}px)`,
+                  transformOrigin: "center",
+                }}
+                className="max-h-full max-w-full touch-none select-none object-contain"
                 draggable={false}
                 onContextMenu={(e) => e.preventDefault()}
                 onPointerMove={(e) => {
+                  if (!controlling && !navMode) return;
+                  if (navModeRef.current) {
+                    onNavMove(e);
+                    return;
+                  }
                   if (!controlling) return;
                   if (e.pointerType === "touch") {
                     onPointerMoveTouch(e, () => rel(e, e.currentTarget));
@@ -741,8 +841,14 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                   pushEvent({ t: "move", ...mods(e), ...rel(e, e.currentTarget) });
                 }}
                 onPointerDown={(e) => {
-                  if (!controlling) return;
+                  if (!controlling && !navMode) return;
                   e.currentTarget.setPointerCapture(e.pointerId);
+                  if (navModeRef.current) {
+                    e.preventDefault();
+                    onNavDown(e);
+                    return;
+                  }
+                  if (!controlling) return;
                   if (e.pointerType === "touch") {
                     // preventDefault keeps the browser from moving focus
                     // to the img — that's what collapsed the keyboard —
@@ -759,6 +865,11 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                   });
                 }}
                 onPointerUp={(e) => {
+                  if (!controlling && !navMode) return;
+                  if (navModeRef.current) {
+                    onNavUp(e, () => rel(e, e.currentTarget));
+                    return;
+                  }
                   if (!controlling) return;
                   if (e.pointerType === "touch") {
                     onPointerUpTouch(e, () => rel(e, e.currentTarget));
