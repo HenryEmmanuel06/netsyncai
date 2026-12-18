@@ -726,12 +726,14 @@ def _update_index_path(ctx: AgentContext, old: Path, new: Path) -> None:
     ctx.conn.commit()
 
 
-def _draw_cursor(im, origin: tuple[int, int]) -> tuple[int, int] | None:
+def _draw_cursor(im, origin: tuple[int, int],
+                 tinted: bool = False) -> tuple[int, int] | None:
     """Overlay a recognizable cursor glyph at the real pointer position —
     PIL's ImageGrab doesn't include the cursor. Returns the image-space
     position so the caller can fold it into the frame hash (movement must
     look 'changed'). Windows only; macOS uses `screencapture -C` which
-    captures the real cursor."""
+    captures the real cursor. `tinted` = NetSync-purple, shown when the
+    session grants remote control so the watched PC can tell."""
     if platform.system() != "Windows":
         return None
     import ctypes
@@ -753,10 +755,12 @@ def _draw_cursor(im, origin: tuple[int, int]) -> tuple[int, int] | None:
              (8.4, 15), (15.5, 15)]
     inner = [(1.2, 1.6), (2.6, 13.5), (5.4, 10.9), (8.2, 16.2),
              (9.6, 15.5), (7.9, 10.5), (12.5, 10.5)]
+    outline = (91, 51, 214) if tinted else (10, 10, 10)
+    fill = (167, 139, 250) if tinted else (255, 255, 255)
     draw.polygon([(x * s + px, y * s + py) for x, y in outer],
-                 fill=(10, 10, 10), outline=(0, 0, 0))
+                 fill=outline, outline=(0, 0, 0))
     draw.polygon([(x * s + px, y * s + py) for x, y in inner],
-                 fill=(255, 255, 255))
+                 fill=fill)
     return (px, py)
 
 
@@ -860,7 +864,7 @@ def _grab_frame_inner(args: dict) -> dict:
             # match the physical-pixel capture under display scaling
             origin = (min(m["l"] for m in mons),
                       min(m["t"] for m in mons)) if mons else (0, 0)
-        cursor_pos = _draw_cursor(im, origin)
+        cursor_pos = _draw_cursor(im, origin, tinted=bool(args.get("control")))
     # fingerprint the visible content at tiny res — catches window/text
     # changes, ignores compression noise. The cursor position goes in too,
     # or a moving pointer on a static desktop would look "unchanged".
@@ -1031,7 +1035,7 @@ def _send_unicode(ch: str) -> None:
     class KEYBDINPUT(ctypes.Structure):
         _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
                     ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
-                    ("dwExtraInfo", wintypes.ULONG_PTR)]
+                    ("dwExtraInfo", ctypes.c_size_t)]
 
     class INPUT_I(ctypes.Union):
         _fields_ = [("ki", KEYBDINPUT)]

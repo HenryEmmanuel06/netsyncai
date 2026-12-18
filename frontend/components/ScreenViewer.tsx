@@ -30,6 +30,12 @@ const RES_OPTS = [
   { value: "1600", label: "1600p" },
   { value: "1920", label: "1920p" },
 ];
+/** a normal arrow, tinted NetSync-purple, while controlling — so the
+ *  pointer reads "NetSync is driving", not a foreign crosshair */
+const CTRL_CURSOR = `url("data:image/svg+xml;utf8,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="26" viewBox="0 0 16 24"><path d="M0 0 L0 18 L4.5 14 L7.5 20 L9.7 18.8 L7.4 13 L13 13 Z" fill="#8b5cf6" stroke="#fff" stroke-width="1"/></svg>'
+)}") 0 0, auto`;
+
 /** the overlay stays full-screen, but the frame itself is sized by the
  *  viewer — 'fill' is what shipped before and felt too big */
 const SIZE_OPTS: Record<string, { label: string; maxW: string; maxH: string }> = {
@@ -422,6 +428,9 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     }
     if (!rec) return;
     pushEvent({ t: "up", button: "left", ...relFn() });
+    // a tap counts as a user gesture — focusing the hidden input here is
+    // what summons the phone's soft keyboard for typing on the remote PC
+    if (e.pointerType === "touch") kbRef.current?.focus();
   }
 
   /* hidden-input keyboard for phones: the field captures IME chars and
@@ -561,8 +570,11 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
               )}
               {controlling && (
                 <button className="icon-btn"
-                  title={kbOpen ? "Hide remote keyboard" : "Type on the remote PC (phone-friendly)"}
-                  onClick={() => { setKbOpen((k) => !k); setTimeout(() => kbRef.current?.focus(), 50); }}>
+                  title={kbOpen ? "Hide keyboard" : "Show keyboard — type on the remote PC"}
+                  onClick={() => {
+                    if (kbOpen) { kbRef.current?.blur(); setKbOpen(false); }
+                    else { kbRef.current?.focus(); setKbOpen(true); }
+                  }}>
                   <Keyboard size={15}
                     className={kbOpen ? "text-[var(--color-accent)]" : ""} />
                 </button>
@@ -643,7 +655,8 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 width: "100%", height: "100%",
               }}>
               <img src={frame} alt={`${device.name} screen`}
-                className={`max-h-full max-w-full select-none object-contain ${controlling ? "cursor-crosshair touch-none" : ""}`}
+                style={controlling ? { cursor: CTRL_CURSOR } : undefined}
+                className={`max-h-full max-w-full select-none object-contain ${controlling ? "touch-none" : ""}`}
                 draggable={false}
                 onContextMenu={(e) => e.preventDefault()}
                 onPointerMove={(e) => {
@@ -689,15 +702,21 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 </span>
               </div>
             )}
-            {controlling && kbOpen && (
+            {controlling && (
+              /* invisible — its only job is to hold focus so the phone's
+               * soft keyboard has somewhere to type; desktop typing is
+               * captured by the window keydown handler */
               <input
                 ref={kbRef}
                 defaultValue=""
                 onChange={onKbInput}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") { pushEvent({ t: "key", key: "Enter" }); e.preventDefault(); }
+                }}
                 autoComplete="off" autoCorrect="off" autoCapitalize="off"
                 spellCheck={false}
-                placeholder="Type here — goes to the remote PC"
-                className="absolute bottom-12 left-1/2 w-[min(24rem,90vw)] -translate-x-1/2 rounded-full border border-[rgba(139,92,246,0.5)] bg-[rgba(20,14,40,0.92)] px-4 py-2 text-sm text-[var(--color-text)] shadow-lg backdrop-blur outline-none placeholder:text-[var(--color-text-faint)]" />
+                aria-label="remote keyboard"
+                className="absolute bottom-1 left-1/2 h-px w-px -translate-x-1/2 border-0 bg-transparent text-transparent opacity-[0.02] outline-none caret-transparent" />
             )}
             {ctrlMsg && (
               <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-[rgba(17,17,19,0.9)] px-3.5 py-1.5 text-[11px] text-[var(--color-text-dim)] shadow-lg backdrop-blur">

@@ -150,17 +150,22 @@ async def screenshot(
         own = True
     except DeviceNotFound:
         own = False
+    ctrl = False
     if not own:
         sess = await store.active_screen_session(
             auth.user_id, device_id, session_id or None)
         if sess is None:
             raise http_404("no active screen-share session")
+        ctrl = sess.get("control") == "granted"
     if not manager.is_connected(device_id):
         raise http_409("device is offline")
     args = {
         "max_width": min(max(max_width, 320), 3840),
         "quality": min(max(quality, 10), 95),
         "prev_hash": prev_hash,
+        # tints the drawn cursor NetSync-purple when a remote viewer is
+        # allowed to inject input — the watched PC can see who's driving
+        "control": own or ctrl,
         # raw WebSocket frame instead of base64 (older agents ignore it)
         "binary": True,
         # marks the command as owner-issued — the colleague granted screen
