@@ -1251,7 +1251,10 @@ function FilesInner() {
                   : p.status === "online" ? "online" : "offline",
                 group: p.shared ? "Shared with me" : "My computers",
                 icon: p.shared
-                  ? <FolderArt size={16} tone="purple" />
+                  ? <span className="flex items-center gap-1.5">
+                      <StatusDot status={p.status} />
+                      <FolderArt size={16} tone="purple" />
+                    </span>
                   : <span className="flex w-4 justify-center"><StatusDot status={p.status} /></span>,
               }))} />
             {picker?.shared && (

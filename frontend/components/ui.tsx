@@ -468,14 +468,14 @@ export function StatusDot({ status }: { status: string }) {
 export function PageSkeleton({ cards = 3, rows = 4 }: { cards?: number; rows?: number }) {
   return (
     <div className="animate-pulse" aria-busy="true" aria-label="Loading">
-      <div className="mb-5 flex items-end justify-between gap-4">
-        <div>
-          <div className="h-7 w-48 rounded-lg bg-[var(--color-surface-3)]" />
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          <div className="h-7 w-48 max-w-full rounded-lg bg-[var(--color-surface-3)]" />
           <div className="mt-2 h-3.5 w-72 max-w-full rounded-md bg-[var(--color-surface-2)]" />
         </div>
-        <div className="flex gap-2">
-          <div className="h-9 w-24 rounded-xl bg-[var(--color-surface-2)]" />
-          <div className="h-9 w-32 rounded-xl bg-[var(--color-surface-3)]" />
+        <div className="flex w-full gap-2 sm:w-auto">
+          <div className="h-9 w-24 flex-1 rounded-xl bg-[var(--color-surface-2)] sm:flex-none" />
+          <div className="h-9 w-32 flex-1 rounded-xl bg-[var(--color-surface-3)] sm:flex-none" />
         </div>
       </div>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
