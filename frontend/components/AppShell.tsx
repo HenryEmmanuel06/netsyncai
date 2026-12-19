@@ -15,6 +15,7 @@ import { ScreenViewer } from "@/components/ScreenViewer";
 import { ClipboardFab } from "@/components/ClipboardFab";
 import { AgentUpdateNag } from "@/components/AgentUpdateNag";
 import { TransferProvider } from "@/components/TransferCenter";
+import { registerWebDevice } from "@/lib/webshare";
 import type { Device, SharedFolder } from "@/types";
 
 type NavItem = { href: string; label: string; icon: typeof LayoutGrid; badge?: "sync" | "access" };
@@ -210,6 +211,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const t = setInterval(refreshAll, 15000);
     return () => clearInterval(t);
   }, [refreshAll]);
+
+  // this browser is itself a "web" device — a named target colleagues
+  // can stage phone-to-phone sends to; registration is idempotent
+  useEffect(() => {
+    if (auth.token) void registerWebDevice(auth.token);
+  }, [auth.token]);
 
   // server-sent events — a screen request/offer/session change pops the
   // consent modal the instant it lands instead of waiting for the poll

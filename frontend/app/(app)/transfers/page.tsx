@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
-  ArrowDownToLine, ArrowUpToLine, Check, Clock, RefreshCw, Trash2,
+  ArrowDownToLine, ArrowUpToLine, Check, Clock, Download, RefreshCw,
+  Send, Smartphone, Trash2,
 } from "lucide-react";
 import { useTransfers, type Transfer } from "@/components/TransferCenter";
 import { useAuth } from "@/lib/useAuth";
-import { EmptyState, FileIcon, PageHeader, PageSkeleton } from "@/components/ui";
+import { Dropdown, EmptyState, FileIcon, Modal, PageHeader, PageSkeleton, Spinner } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
+import { webShareDownload, webShareSend, type WebContact, type WebSend } from "@/lib/webshare";
 import type { Device, SyncSession } from "@/types";
 
 const TABS = [
@@ -44,6 +47,14 @@ interface HistoryRow {
 }
 
 export default function TransfersPage() {
+  return (
+    <Suspense fallback={<div className="py-16 text-center"><Spinner /></div>}>
+      <TransfersInner />
+    </Suspense>
+  );
+}
+
+function TransfersInner() {
   const { token, userId } = useAuth();
   const { transfers, cancel, dismiss, clearFinished } = useTransfers();
   const [tab, setTab] = useState("ongoing");
@@ -53,6 +64,16 @@ export default function TransfersPage() {
   // skeleton until the first poll lands — the tab list + "no transfers"
   // empty state otherwise flash before real rows arrive
   const [loaded, setLoaded] = useState(false);
+  // staged sends between browsers/phones — no agent needed
+  const [webSends, setWebSends] = useState<{ incoming: WebSend[]; outgoing: WebSend[] }>({ incoming: [], outgoing: [] });
+  const [contacts, setContacts] = useState<WebContact[]>([]);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [sendFile, setSendFile] = useState<File | null>(null);
+  const [sendTo, setSendTo] = useState("");
+  const [sendBusy, setSendBusy] = useState(false);
+  const [sendMsg, setSendMsg] = useState<string | null>(null);
+  const sendInputRef = useRef<HTMLInputElement>(null);
+  const params = useSearchParams();
   const activeTab = TABS.find((t) => t.key === tab)!;
   const rows = [...transfers].reverse().filter(activeTab.filter);
   const counts = Object.fromEntries(TABS.map((t) => [t.key, transfers.filter(t.filter).length]));
@@ -73,6 +94,12 @@ export default function TransfersPage() {
         // along as "waiting" rows so a parked send is always visible
         apiFetch<{ history: HistoryRow[] }>("/api/v1/transfer-history", token)
           .then((h) => { if (!dead) setHist(h.history); })
+          .catch(() => {});
+        apiFetch<{ incoming: WebSend[]; outgoing: WebSend[] }>("/api/v1/webshare", token)
+          .then((w) => { if (!dead) setWebSends(w); })
+          .catch(() => {});
+        apiFetch<{ contacts: WebContact[] }>("/api/v1/webshare/contacts", token)
+          .then((c) => { if (!dead) setContacts(c.contacts); })
           .catch(() => {});
         const lives = await Promise.all(
           sessions.filter((s) => s.state === "active").map((s) =>
@@ -107,6 +134,58 @@ export default function TransfersPage() {
     return () => { dead = true; clearInterval(iv); };
   }, [token]);
 
+  // files a colleague's share sheet dropped here (Android PWA) —
+  // the service worker stashed them; open the send modal prefilled
+  useEffect(() => {
+    if (params.get("shared") !== "1") return;
+    void (async () => {
+      try {
+        const cache = await caches.open("netsync-share");
+        const keys = await cache.keys();
+        const files: File[] = [];
+        for (const k of keys) {
+          const res = await cache.match(k);
+          if (!res) continue;
+          const name = res.headers.get("x-name") ?? "shared-file";
+          const blob = await res.blob();
+          files.push(new File([blob], name, { type: blob.type }));
+          await cache.delete(k);
+        }
+        if (files.length) { setSendFile(files[0]); setSendOpen(true); }
+      } catch { /* no share stash */ }
+    })();
+  }, [params]);
+
+  // staged web sends — waiting = ongoing, delivered = done, expired = dead
+  const shownSends = webSends.incoming.map((s) => ({ s, incoming: true }))
+    .concat(webSends.outgoing.map((s) => ({ s, incoming: false })))
+    .filter(({ s }) =>
+      activeTab.key === "ongoing" ? s.status === "waiting"
+        : activeTab.key === "completed" ? s.status === "delivered"
+        : s.status === "expired");
+  const sendCounts = {
+    ongoing: webSends.incoming.concat(webSends.outgoing).filter((s) => s.status === "waiting").length,
+    completed: webSends.incoming.concat(webSends.outgoing).filter((s) => s.status === "delivered").length,
+    failed: webSends.incoming.concat(webSends.outgoing).filter((s) => s.status === "expired").length,
+  } as Record<string, number>;
+
+  async function doWebSend() {
+    if (!sendFile || !sendTo || !token) return;
+    setSendBusy(true); setSendMsg(null);
+    try {
+      const target = sendTo.startsWith("dev:")
+        ? { to_device_id: sendTo.slice(4) }
+        : { to_user_id: sendTo.slice(5) };
+      await webShareSend(token, sendFile, target);
+      setSendOpen(false); setSendFile(null); setSendTo("");
+      setSendMsg("Sent — they'll see it in Transfers");
+    } catch (e) {
+      setSendMsg(e instanceof Error ? e.message : "send failed");
+    } finally {
+      setSendBusy(false);
+    }
+  }
+
   const shownSync = syncRows.filter((r) =>
     activeTab.key === "ongoing" ? !r.t.done
       : activeTab.key === "completed" ? r.t.done && r.t.ok
@@ -138,10 +217,15 @@ export default function TransfersPage() {
       <PageHeader title="Transfers"
         subtitle="Downloads and uploads between your browser and connected computers."
         actions={
-          <button className="btn btn-ghost" onClick={clearFinished}
-            disabled={!transfers.some((t) => t.status !== "active")}>
-            <Trash2 size={14} /> Clear finished
-          </button>
+          <div className="flex gap-2">
+            <button className="btn btn-primary" onClick={() => setSendOpen(true)}>
+              <Send size={14} /> Send a file
+            </button>
+            <button className="btn btn-ghost" onClick={clearFinished}
+              disabled={!transfers.some((t) => t.status !== "active")}>
+              <Trash2 size={14} /> Clear finished
+            </button>
+          </div>
         }
       />
 
@@ -150,12 +234,12 @@ export default function TransfersPage() {
         {TABS.map((t) => (
           <button key={t.key} onClick={() => setTab(t.key)}
             className={`tab ${tab === t.key ? "tab-active" : ""}`}>
-            {t.label} ({counts[t.key] + (syncCounts[t.key] ?? 0) + (histCounts[t.key] ?? 0)})
+            {t.label} ({counts[t.key] + (syncCounts[t.key] ?? 0) + (histCounts[t.key] ?? 0) + (sendCounts[t.key] ?? 0)})
           </button>
         ))}
       </div>
 
-      {rows.length === 0 && shownSync.length === 0 && histRows.length === 0 ? (
+      {rows.length === 0 && shownSync.length === 0 && histRows.length === 0 && shownSends.length === 0 ? (
         <EmptyState icon={<ArrowDownToLine size={20} />} title={`No ${activeTab.label.toLowerCase()} transfers`}
           hint="Downloads and uploads from the Files page, and files moving between synced computers, appear here." />
       ) : (
@@ -167,9 +251,117 @@ export default function TransfersPage() {
             srcName={h.src_name ?? devNames.get(h.src_device_id ?? "") ?? "a PC"}
             incoming={!!h.dst_owner_id && h.dst_owner_id === userId}
             token={token} />)}
+          {shownSends.map(({ s, incoming }) => (
+            <WebSendRow key={s.id} s={s} incoming={incoming} token={token} />
+          ))}
         </div>
       )}
       </>)}
+      {sendMsg && (
+        <p className="mt-3 text-xs text-[var(--color-text-dim)]">{sendMsg}</p>
+      )}
+
+      {sendOpen && (
+        <Modal title="Send a file" onClose={() => setSendOpen(false)}>
+          <p className="mb-3 text-xs text-[var(--color-text-dim)]">
+            Pick a file on this device — it uploads to the cloud and lands in
+            the recipient's Transfers, ready to download. Works phone-to-phone.
+          </p>
+          <input type="file" ref={sendInputRef} className="hidden"
+            onChange={(e) => setSendFile(e.target.files?.[0] ?? null)} />
+          <button className="input flex w-full items-center gap-2 text-left"
+            onClick={() => sendInputRef.current?.click()}>
+            <FileIcon name={sendFile?.name ?? "file"} size={14} />
+            <span className="min-w-0 flex-1 truncate">
+              {sendFile ? sendFile.name : "Choose a file…"}
+            </span>
+            {sendFile && <span className="text-[11px] text-[var(--color-text-faint)]">{formatBytes(sendFile.size)}</span>}
+          </button>
+          <div className="mt-3">
+            <Dropdown value={sendTo} onChange={setSendTo}
+              placeholder="Send to…"
+              options={contacts.flatMap((c) => [
+                ...c.devices.map((d) => ({
+                  value: `dev:${d.id}`,
+                  label: d.name,
+                  hint: c.email ?? "",
+                  group: c.email ?? "contact",
+                  icon: <Smartphone size={14} className="text-[var(--color-text-dim)]" />,
+                })),
+                {
+                  value: `user:${c.user_id}`,
+                  label: `${c.email ?? "contact"} (any device)`,
+                  group: c.email ?? "contact",
+                  icon: <Smartphone size={14} className="text-[var(--color-text-dim)]" />,
+                },
+              ])} />
+          </div>
+          {contacts.length === 0 && (
+            <p className="mt-2 text-[11px] text-[var(--color-text-faint)]">
+              No contacts yet — share a folder with someone first and they'll
+              appear here.
+            </p>
+          )}
+          <div className="mt-4 flex gap-2">
+            <button className="btn btn-ghost flex-1" onClick={() => setSendOpen(false)}>Cancel</button>
+            <button className="btn btn-primary flex-1" disabled={!sendFile || !sendTo || sendBusy}
+              onClick={doWebSend}>
+              {sendBusy ? <Spinner size={14} /> : <Send size={14} />} Send
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function WebSendRow({ s, incoming, token }: { s: WebSend; incoming: boolean; token: string | null }) {
+  const [busy, setBusy] = useState(false);
+  const Icon = incoming ? ArrowDownToLine : ArrowUpToLine;
+  const waiting = s.status === "waiting";
+  async function save() {
+    if (!token) return;
+    setBusy(true);
+    try {
+      const blob = await webShareDownload(token, s);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = s.name; a.click();
+      URL.revokeObjectURL(url);
+    } catch { /* toast-free: row state stays waiting */ }
+    setBusy(false);
+  }
+  return (
+    <div className="flex items-center gap-4 px-4 py-3.5">
+      <span className={`flex h-9 w-9 items-center justify-center rounded-lg ${
+        waiting ? "bg-[rgba(139,92,246,0.14)] text-[var(--color-accent)]"
+          : s.status === "delivered" ? "bg-[rgba(52,211,153,0.12)] text-[var(--color-online)]"
+          : "bg-[var(--color-surface-2)] text-[var(--color-text-dim)]"}`}>
+        {s.status === "delivered" ? <Check size={16} /> : waiting ? <Icon size={16} /> : <Clock size={16} />}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <FileIcon name={s.name} size={14} />
+          <span className="truncate text-sm font-medium">{s.name}</span>
+          <span className="badge badge-purple">phone</span>
+          <span className="badge badge-gray">
+            {incoming ? `from ${s.from_email ?? "colleague"}` : `to ${s.to_email ?? "colleague"}`}
+          </span>
+        </div>
+        <div className="mt-1 text-xs text-[var(--color-text-dim)]">
+          {waiting
+            ? (incoming ? `${formatBytes(s.size)} waiting — download to keep it` : `${formatBytes(s.size)} waiting for download`)
+            : s.status === "delivered" ? "delivered" : "expired"}
+        </div>
+      </div>
+      {incoming && waiting && (
+        <button className="btn btn-primary shrink-0" disabled={busy} onClick={save}>
+          {busy ? <Spinner size={14} /> : <Download size={14} />} Download
+        </button>
+      )}
+      <div className="w-24 shrink-0 text-right text-xs text-[var(--color-text-dim)]">
+        {formatBytes(s.size)}
+      </div>
     </div>
   );
 }

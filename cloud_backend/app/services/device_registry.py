@@ -437,6 +437,22 @@ class InMemoryDeviceStore:
         rows = [a for a in getattr(self, "_activity", []) if a["actor_id"] == actor_id]
         return list(reversed(rows))[:limit]
 
+    # ── web devices + staged sends (phone↔phone, no agent) ──
+    async def register_web_device(
+        self, owner_id: str, client_id: str, name: str, platform: str
+    ) -> DeviceResponse: ...
+    async def create_web_send(
+        self, from_user: str, to_user: str, to_device_id: str | None,
+        name: str, size: int, sha256: str, expires_at,
+    ) -> dict: ...
+    async def list_web_sends(self, user_id: str) -> list[dict]: ...
+    async def get_web_send(self, send_id: str) -> dict | None: ...
+    async def update_web_send(self, send_id: str, **fields) -> dict | None: ...
+    async def delete_web_send(self, send_id: str) -> bool: ...
+    async def web_contacts(self, user_id: str) -> list[dict]:
+        """Share-counterpart users — [{user_id, email, devices:[…web…]}]."""
+        ...
+
     # ── file tags + preferences ──
 
     async def add_tag(
@@ -1332,3 +1348,96 @@ class InMemoryDeviceStore:
         for k in doomed:
             del self._xfer_hist[k]
         return len(doomed)
+
+    # ── web devices + staged sends ──
+
+    async def register_web_device(
+        self, owner_id: str, client_id: str, name: str, platform: str
+    ) -> DeviceResponse:
+        for d in self._devices.values():
+            if (d.get('web_client_id') == client_id
+                    and d['owner_id'] == owner_id
+                    and not d.get('revoked_at')):
+                d['name'] = name
+                d['status'] = 'online'
+                d['last_seen_at'] = _now()
+                return DeviceResponse(**d)
+        device_id = str(uuid.uuid4())
+        self._devices[device_id] = {
+            'id': device_id,
+            'owner_id': owner_id,
+            'name': name,
+            'platform': platform,
+            'agent_version': 'web',
+            'web_client_id': client_id,
+            'status': 'online',
+            'last_seen_at': _now(),
+            'revoked_at': None,
+            'created_at': _now(),
+        }
+        return DeviceResponse(**self._devices[device_id])
+
+    def _sends(self) -> dict:
+        if not hasattr(self, '_web_sends'):
+            self._web_sends = {}
+        return self._web_sends
+
+    async def create_web_send(
+        self, from_user: str, to_user: str, to_device_id: str | None,
+        name: str, size: int, sha256: str, expires_at,
+    ) -> dict:
+        row = {'id': str(uuid.uuid4()), 'from_user': from_user,
+               'to_user': to_user, 'to_device_id': to_device_id,
+               'name': name, 'size': size, 'sha256': sha256,
+               'status': 'waiting', 'created_at': _now(),
+               'delivered_at': None, 'expires_at': expires_at}
+        self._sends()[row['id']] = row
+        return self._send_row(row)
+
+    def _send_row(self, r: dict) -> dict:
+        return {**r,
+                'from_email': self._emails.get(r['from_user']),
+                'to_email': self._emails.get(r['to_user'])}
+
+    async def list_web_sends(self, user_id: str) -> list[dict]:
+        return [self._send_row(r) for r in self._sends().values()
+                if r['from_user'] == user_id or r['to_user'] == user_id]
+
+    async def get_web_send(self, send_id: str) -> dict | None:
+        r = self._sends().get(send_id)
+        return self._send_row(r) if r else None
+
+    async def update_web_send(self, send_id: str, **fields) -> dict | None:
+        r = self._sends().get(send_id)
+        if not r:
+            return None
+        r.update(fields)
+        return self._send_row(r)
+
+    async def delete_web_send(self, send_id: str) -> bool:
+        return self._sends().pop(send_id, None) is not None
+
+    async def web_contacts(self, user_id: str) -> list[dict]:
+        ids: set[str] = set()
+        # owners of shares granted to me
+        for s in getattr(self, '_shares', {}).values():
+            for g in getattr(self, '_grants', {}).values():
+                if g['folder_id'] == s['id'] and g['subject_user_id'] == user_id:
+                    ids.add(s['owner_id'])
+        # grantees of my shares
+        for s in getattr(self, '_shares', {}).values():
+            if s['owner_id'] != user_id:
+                continue
+            for g in getattr(self, '_grants', {}).values():
+                if g['folder_id'] == s['id']:
+                    ids.add(g['subject_user_id'])
+        ids.discard(user_id)
+        out = []
+        for uid in sorted(ids):
+            devs = [{'id': d['id'], 'name': d['name'], 'platform': d.get('platform')}
+                    for d in self._devices.values()
+                    if d['owner_id'] == uid and not d.get('revoked_at')
+                    and d.get('platform') == 'web']
+            out.append({'user_id': uid, 'email': self._emails.get(uid),
+                        'devices': devs})
+        return out

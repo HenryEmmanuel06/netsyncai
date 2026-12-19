@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     # Device registry backend: "memory" (dev/test) or "supabase" (prod)
     device_store: str = "memory"
 
+    # Staged web sends (phone↔phone) — server-side temp file storage
+    staged_dir: str = "staged"
+    web_send_ttl_days: int = 7
+
     # AI (Phase 5)
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"

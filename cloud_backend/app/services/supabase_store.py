@@ -1627,3 +1627,137 @@ class SupabaseDeviceStore:
             r.raise_for_status()
             n += len(r.json())
         return n
+
+    # ── web devices + staged sends ──
+
+    async def register_web_device(
+        self, owner_id: str, client_id: str, name: str, platform: str
+    ) -> DeviceResponse:
+        # partial unique index can't drive PostgREST upserts — query first
+        r = await self._client.get(
+            "/devices",
+            params={"owner_id": f"eq.{owner_id}",
+                    "web_client_id": f"eq.{client_id}"})
+        r.raise_for_status()
+        rows = r.json()
+        if rows:
+            r = await self._client.patch(
+                "/devices", params={"id": f"eq.{rows[0]['id']}"},
+                json={"name": name, "status": "online",
+                      "last_seen_at": _now().isoformat()})
+            r.raise_for_status()
+            return DeviceResponse(**r.json()[0])
+        r = await self._client.post(
+            "/devices",
+            json={"owner_id": owner_id, "name": name,
+                  "platform": platform, "agent_version": "web",
+                  "web_client_id": client_id, "status": "online"})
+        r.raise_for_status()
+        return DeviceResponse(**r.json()[0])
+
+    def _send_row(self, r: dict) -> dict:
+        fu = r.get("from") or {}
+        tu = r.get("to") or {}
+        return {
+            "id": r["id"], "from_user": r["from_user"],
+            "to_user": r["to_user"], "to_device_id": r.get("to_device_id"),
+            "name": r["name"], "size": r["size"],
+            "sha256": r.get("sha256"), "status": r["status"],
+            "created_at": r["created_at"],
+            "delivered_at": r.get("delivered_at"),
+            "expires_at": r.get("expires_at"),
+            "from_email": fu.get("email"), "to_email": tu.get("email"),
+        }
+
+    _SEND_SEL = ("*,from:profiles!web_sends_from_user_fkey(email),"
+                 "to:profiles!web_sends_to_user_fkey(email)")
+
+    async def create_web_send(
+        self, from_user: str, to_user: str, to_device_id: str | None,
+        name: str, size: int, sha256: str, expires_at,
+    ) -> dict:
+        r = await self._client.post(
+            "/web_sends",
+            params={"select": self._SEND_SEL},
+            json={"from_user": from_user, "to_user": to_user,
+                  "to_device_id": to_device_id, "name": name,
+                  "size": size, "sha256": sha256,
+                  "expires_at": expires_at.isoformat() if expires_at else None})
+        r.raise_for_status()
+        return self._send_row(r.json()[0])
+
+    async def list_web_sends(self, user_id: str) -> list[dict]:
+        r = await self._client.get(
+            "/web_sends",
+            params={"or": f"(from_user.eq.{user_id},to_user.eq.{user_id})",
+                    "select": self._SEND_SEL,
+                    "order": "created_at.desc", "limit": "100"})
+        r.raise_for_status()
+        return [self._send_row(x) for x in r.json()]
+
+    async def get_web_send(self, send_id: str) -> dict | None:
+        r = await self._client.get(
+            "/web_sends",
+            params={"id": f"eq.{send_id}", "select": self._SEND_SEL})
+        r.raise_for_status()
+        rows = r.json()
+        return self._send_row(rows[0]) if rows else None
+
+    async def update_web_send(self, send_id: str, **fields) -> dict | None:
+        r = await self._client.patch(
+            "/web_sends", params={"id": f"eq.{send_id}",
+                                   "select": self._SEND_SEL},
+            json=fields)
+        r.raise_for_status()
+        rows = r.json()
+        return self._send_row(rows[0]) if rows else None
+
+    async def delete_web_send(self, send_id: str) -> bool:
+        r = await self._client.delete(
+            "/web_sends", params={"id": f"eq.{send_id}"},
+            headers={"Prefer": "return=representation"})
+        r.raise_for_status()
+        return bool(r.json())
+
+    async def web_contacts(self, user_id: str) -> list[dict]:
+        ids: set[str] = set()
+        # owners of shares granted to me
+        r = await self._client.get(
+            "/folder_permissions",
+            params={"subject_user_id": f"eq.{user_id}",
+                    "select": "shared_folders(owner_id)"})
+        r.raise_for_status()
+        for g in r.json():
+            s = g.get("shared_folders")
+            if s:
+                ids.add(s["owner_id"])
+        # grantees of my shares
+        r = await self._client.get(
+            "/shared_folders",
+            params={"owner_id": f"eq.{user_id}",
+                    "select": "folder_permissions(subject_user_id)"})
+        r.raise_for_status()
+        for s in r.json():
+            for g in s.get("folder_permissions") or []:
+                ids.add(g["subject_user_id"])
+        ids.discard(user_id)
+        if not ids:
+            return []
+        joined = ",".join(ids)
+        prof = await self._client.get(
+            "/profiles", params={"id": f"in.({joined})",
+                                  "select": "id,email"})
+        prof.raise_for_status()
+        emails = {p["id"]: p["email"] for p in prof.json()}
+        dev = await self._client.get(
+            "/devices",
+            params={"owner_id": f"in.({joined})",
+                    "platform": "eq.web", "revoked_at": "is.null",
+                    "select": "id,owner_id,name,platform"})
+        dev.raise_for_status()
+        devs_by: dict[str, list[dict]] = {}
+        for d in dev.json():
+            devs_by.setdefault(d["owner_id"], []).append(
+                {"id": d["id"], "name": d["name"], "platform": d["platform"]})
+        return [{"user_id": uid, "email": emails.get(uid),
+                 "devices": devs_by.get(uid, [])} for uid in sorted(ids)]

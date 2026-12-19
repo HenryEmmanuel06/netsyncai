@@ -1,0 +1,95 @@
+"""Staged web sends — phone↔phone sharing without an agent."""
+import io
+
+import pytest
+
+from app.api.deps import get_device_store
+
+
+@pytest.mark.anyio
+async def test_register_web_device_idempotent(client, auth_headers):
+    r1 = await client.post("/api/v1/devices/web", headers=auth_headers,
+                           json={"client_id": "c-1", "name": "iPhone · Safari",
+                                 "platform": "web"})
+    assert r1.status_code == 200
+    r2 = await client.post("/api/v1/devices/web", headers=auth_headers,
+                           json={"client_id": "c-1", "name": "iPhone · Safari",
+                                 "platform": "web"})
+    assert r2.status_code == 200
+    assert r1.json()["device"]["id"] == r2.json()["device"]["id"]
+
+
+@pytest.mark.anyio
+async def test_send_to_self_device_and_download(client, auth_headers):
+    d = await client.post("/api/v1/devices/web", headers=auth_headers,
+                          json={"client_id": "c-2", "name": "Android · Chrome",
+                                "platform": "web"})
+    dev_id = d.json()["device"]["id"]
+    r = await client.post(
+        f"/api/v1/webshare?to_device_id={dev_id}",
+        headers=auth_headers,
+        files={"file": ("photo.jpg", io.BytesIO(b"fakejpeg" * 100))})
+    assert r.status_code == 200, r.text
+    send = r.json()["send"]
+    assert send["status"] == "waiting" and send["size"] == 800
+
+    lst = await client.get("/api/v1/webshare", headers=auth_headers)
+    assert any(s["id"] == send["id"] for s in lst.json()["incoming"])
+
+    dl = await client.get(f"/api/v1/webshare/{send['id']}/download",
+                          headers=auth_headers)
+    assert dl.status_code == 200 and dl.content == b"fakejpeg" * 100
+    dl2 = await client.get("/api/v1/webshare", headers=auth_headers)
+    row = next(s for s in dl2.json()["incoming"] if s["id"] == send["id"])
+    assert row["status"] == "delivered"
+
+
+@pytest.mark.anyio
+async def test_send_to_colleague_user(client, auth_headers, other_auth_headers):
+    store = get_device_store()
+    # create a share relationship: TEST shares with OTHER
+    dev = await store.register_web_device(
+        "11111111-1111-1111-1111-111111111111", "c-3", "src PC", "web")
+    share = await store.create_shared_folder(
+        "11111111-1111-1111-1111-111111111111", dev.id, "Docs", "/docs")
+    await store.add_grant(
+        share["id"], "22222222-2222-2222-2222-222222222222", 7,
+        "11111111-1111-1111-1111-111111111111")
+
+    r = await client.post(
+        "/api/v1/webshare?to_user_id=22222222-2222-2222-2222-222222222222",
+        headers=auth_headers,
+        files={"file": ("notes.txt", io.BytesIO(b"hello colleague"))})
+    assert r.status_code == 200, r.text
+
+    # recipient sees it incoming and can download
+    lst = await client.get("/api/v1/webshare", headers=other_auth_headers)
+    inc = lst.json()["incoming"]
+    assert len(inc) == 1 and inc[0]["name"] == "notes.txt"
+    dl = await client.get(f"/api/v1/webshare/{inc[0]['id']}/download",
+                          headers=other_auth_headers)
+    assert dl.content == b"hello colleague"
+
+
+@pytest.mark.anyio
+async def test_send_to_stranger_denied(client, auth_headers):
+    r = await client.post(
+        "/api/v1/webshare?to_user_id=22222222-2222-2222-2222-222222222222",
+        headers=auth_headers,
+        files={"file": ("x.bin", io.BytesIO(b"x"))})
+    assert r.status_code == 403
+
+
+@pytest.mark.anyio
+async def test_other_user_cannot_download(client, auth_headers, other_auth_headers):
+    d = await client.post("/api/v1/devices/web", headers=auth_headers,
+                          json={"client_id": "c-4", "name": "my phone",
+                                "platform": "web"})
+    r = await client.post(
+        f"/api/v1/webshare?to_device_id={d.json()['device']['id']}",
+        headers=auth_headers,
+        files={"file": ("mine.bin", io.BytesIO(b"m"))})
+    send_id = r.json()["send"]["id"]
+    dl = await client.get(f"/api/v1/webshare/{send_id}/download",
+                          headers=other_auth_headers)
+    assert dl.status_code == 404

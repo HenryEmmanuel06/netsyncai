@@ -2,7 +2,7 @@
    API calls and agent traffic always go to the network; only static
    assets (icons, fonts, built pages) are cached for fast loads. */
 
-const CACHE = "netsync-v2";
+const CACHE = "netsync-v3";
 const PRECACHE = ["/", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-512-maskable.png"];
 
 self.addEventListener("install", (e) => {
@@ -20,6 +20,30 @@ self.addEventListener("activate", (e) => {
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
+  // Android share sheet target — the OS POSTs the shared file(s) here;
+  // stash them in a temp cache and land on Transfers, which reads them
+  // back and opens the send dialog prefilled
+  if (e.request.method === "POST" && url.pathname === "/share-target") {
+    e.respondWith((async () => {
+      try {
+        const form = await e.request.formData();
+        const files = form.getAll("files").filter((f) => f && f.size !== undefined);
+        const cache = await caches.open("netsync-share");
+        for (let i = 0; i < files.length; i++) {
+          await cache.put(
+            `/share-stash/${Date.now()}-${i}`,
+            new Response(files[i], {
+              headers: {
+                "x-name": files[i].name || "shared-file",
+                "Content-Type": files[i].type || "application/octet-stream",
+              },
+            }));
+        }
+      } catch (err) { /* malformed share — land anyway */ }
+      return Response.redirect("/transfers?shared=1", 303);
+    })());
+    return;
+  }
   // never touch API calls, websockets, or non-GETs — file data and
   // commands must always be fresh
   if (e.request.method !== "GET" || url.pathname.startsWith("/api/")) return;

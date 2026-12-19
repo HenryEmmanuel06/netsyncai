@@ -7,7 +7,7 @@ import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft, Check, ChevronDown, ChevronRight, CloudOff, Download, ExternalLink, Eye, FileText, Folder,
   FolderPlus, FolderX, HardDrive, LayoutGrid, List, ListChecks, Monitor, MonitorPlay, MonitorSmartphone, MoreHorizontal, Pencil, Plus,
-  Link2, Minimize2, Replace, Search, Share2, Tag, Trash2, Upload, X,
+  Link2, Minimize2, Replace, Search, Share2, Smartphone, Tag, Trash2, Upload, X,
 } from "lucide-react";
 import { API_URL_BACKUP, activeUrl, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/useAuth";
@@ -17,6 +17,7 @@ import {
 } from "@/components/ui";
 import { basename, formatBytes, formatDate, parentPath, timeAgo } from "@/lib/format";
 import { ScreenViewer, WatchWaiter } from "@/components/ScreenViewer";
+import { webSharePull, type WebContact } from "@/lib/webshare";
 import type { Device, RemoteFileEntry, SharedFolder } from "@/types";
 
 interface Root { path: string; label: string; access: string }
@@ -193,7 +194,7 @@ function FilesInner() {
   const [watchSessions, setWatchSessions] = useState<Record<string, string>>({});
   const [savePicker, setSavePicker] = useState<{
     entry: RemoteFileEntry;
-    receivers: { device_id: string; name: string; lan: boolean; offline?: boolean; agent_version?: string; shared?: boolean; root_path?: string }[];
+    receivers: { device_id: string; name: string; lan: boolean; offline?: boolean; agent_version?: string; shared?: boolean; root_path?: string; web?: boolean }[];
   } | null>(null);
   const [searchQ, setSearchQ] = useState("");
   const [searchMode, setSearchMode] = useState(false);
@@ -834,10 +835,21 @@ function FilesInner() {
    * PCs (online AND offline) plus every folder shared with editor
    * access on a colleague's machine. */
   async function fetchReceivers() {
-    const d = await apiFetch<{
-      receivers: { device_id: string; name: string; lan: boolean; offline?: boolean; agent_version?: string; shared?: boolean; root_path?: string }[];
-    }>(`/api/v1/devices/${picker!.deviceId}/download-destinations`, token!);
-    return d.receivers;
+    const [d, c] = await Promise.all([
+      apiFetch<{
+        receivers: { device_id: string; name: string; lan: boolean; offline?: boolean; agent_version?: string; shared?: boolean; root_path?: string; web?: boolean }[];
+      }>(`/api/v1/devices/${picker!.deviceId}/download-destinations`, token!),
+      apiFetch<{ contacts: WebContact[] }>("/api/v1/webshare/contacts", token!)
+        .catch(() => ({ contacts: [] as WebContact[] })),
+    ]);
+    const out = d.receivers.map((r) => ({ ...r, web: r.agent_version === "web" }));
+    // colleagues' phones — staged sends; the file goes via the cloud,
+    // lands in their Transfers with a Download button
+    for (const ct of c.contacts)
+      for (const wd of ct.devices)
+        out.push({ device_id: wd.id, name: wd.name, lan: false,
+                   web: true });
+    return out;
   }
 
   async function download(e: RemoteFileEntry) {
@@ -875,10 +887,22 @@ function FilesInner() {
   /** Send the file straight to one of the user's PCs — direct LAN when the
    * machines share a network, cloud relay otherwise. Either way the bytes
    * never touch this browser. */
-  async function saveToPc(receiver: { device_id: string; name: string; lan: boolean; root_path?: string }) {
+  async function saveToPc(receiver: { device_id: string; name: string; lan: boolean; root_path?: string; web?: boolean }) {
     if (!picker || !token || !savePicker) return;
     const e = savePicker.entry;
     setSavePicker(null);
+    // a "web" device is a phone/browser — stage through the cloud; the
+    // recipient finds it in Transfers with a Download button
+    if (receiver.web) {
+      try {
+        await webSharePull(token, picker.deviceId, e.path ?? e.rel_path,
+                           { to_device_id: receiver.device_id });
+        setNotice(`${e.name} staged for ${receiver.name} — they'll see it in Transfers.`);
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : "send failed");
+      }
+      return;
+    }
     try {
       const r = await apiFetch<{ mode: string; transfer_id?: string; queue_id?: string }>(
         `/api/v1/devices/${picker.deviceId}/transfer-to`, token, {
@@ -1816,12 +1840,18 @@ function FilesInner() {
               <button key={r.device_id}
                 className={`flex w-full items-center gap-3 rounded-xl border border-[var(--color-border)] p-3 text-left transition-colors hover:border-[var(--color-accent)] hover:bg-[rgba(139,92,246,0.06)]${r.offline ? " opacity-80" : ""}`}
                 onClick={() => saveToPc(r)}>
-                <MonitorSmartphone size={17} className="shrink-0 text-[var(--color-text-dim)]" />
+                {r.web
+                  ? <Smartphone size={17} className="shrink-0 text-[var(--color-text-dim)]" />
+                  : <MonitorSmartphone size={17} className="shrink-0 text-[var(--color-text-dim)]" />}
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-medium">
-                    {r.shared ? r.name : `${r.name} → Downloads`}
+                    {r.shared ? r.name : r.web ? `${r.name} · phone` : `${r.name} → Downloads`}
                   </span>
-                  {r.offline ? (
+                  {r.web ? (
+                    <span className="block text-[11px] font-medium text-[var(--color-accent)]">
+                      Staged via cloud — appears in their Transfers
+                    </span>
+                  ) : r.offline ? (
                     <span className="block text-[11px] font-medium text-[var(--color-warn)]">
                       Offline — queues and delivers when it comes online
                     </span>
