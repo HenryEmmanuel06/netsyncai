@@ -44,6 +44,15 @@ def _expires() -> datetime:
     return datetime.now(timezone.utc) + timedelta(days=settings.web_send_ttl_days)
 
 
+async def sweep_expired(store: DeviceStore) -> int:
+    """Expire overdue sends and drop their staged files — runs in a
+    periodic task so disk usage can't grow forever."""
+    ids = await store.expire_web_sends()
+    for sid in ids:
+        _staged_path(sid).unlink(missing_ok=True)
+    return len(ids)
+
+
 async def _resolve_target(
     auth: AuthContext, store: DeviceStore,
     to_device_id: str | None, to_user_id: str | None,
@@ -117,11 +126,20 @@ async def send_file(
     path.parent.mkdir(parents=True, exist_ok=True)
     hasher = hashlib.sha256()
     size = 0
-    with path.open("wb") as out:
-        while chunk := await file.read(1024 * 256):
-            out.write(chunk)
-            hasher.update(chunk)
-            size += len(chunk)
+    cap = settings.web_send_max_mb * 1024 * 1024
+    try:
+        with path.open("wb") as out:
+            while chunk := await file.read(1024 * 256):
+                size += len(chunk)
+                if cap and size > cap:
+                    raise http_422(
+                        f"file exceeds the {settings.web_send_max_mb} MB send limit")
+                out.write(chunk)
+                hasher.update(chunk)
+    except Exception:
+        path.unlink(missing_ok=True)
+        await store.delete_web_send(send["id"])
+        raise
     send = await store.update_web_send(
         send["id"], size=size, sha256=hasher.hexdigest())
     await log_activity(store, auth.user_id, "webshare.sent",
@@ -197,6 +215,9 @@ async def list_sends(
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
+    # opportunistic sweep — expired sends die on the next list even
+    # between the hourly background passes
+    await sweep_expired(store)
     rows = await store.list_web_sends(auth.user_id)
     return {
         "incoming": [r for r in rows if r["to_user"] == auth.user_id],

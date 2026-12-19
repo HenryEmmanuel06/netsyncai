@@ -449,6 +449,10 @@ class InMemoryDeviceStore:
     async def get_web_send(self, send_id: str) -> dict | None: ...
     async def update_web_send(self, send_id: str, **fields) -> dict | None: ...
     async def delete_web_send(self, send_id: str) -> bool: ...
+    async def expire_web_sends(self) -> list[str]:
+        """Mark waiting sends past expires_at as 'expired' — returns their
+        ids so the caller can drop the staged files."""
+        ...
     async def web_contacts(self, user_id: str) -> list[dict]:
         """Share-counterpart users — [{user_id, email, devices:[…web…]}]."""
         ...
@@ -1416,6 +1420,16 @@ class InMemoryDeviceStore:
 
     async def delete_web_send(self, send_id: str) -> bool:
         return self._sends().pop(send_id, None) is not None
+
+    async def expire_web_sends(self) -> list[str]:
+        now = _now()
+        out = []
+        for r in self._sends().values():
+            if (r["status"] == "waiting" and r.get("expires_at")
+                    and r["expires_at"] <= now):
+                r["status"] = "expired"
+                out.append(r["id"])
+        return out
 
     async def web_contacts(self, user_id: str) -> list[dict]:
         ids: set[str] = set()

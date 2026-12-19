@@ -81,6 +81,22 @@ async def test_send_to_stranger_denied(client, auth_headers):
 
 
 @pytest.mark.anyio
+async def test_size_cap(client, auth_headers, monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "web_send_max_mb", 1)
+    d = await client.post("/api/v1/devices/web", headers=auth_headers,
+                          json={"client_id": "c-5", "name": "ph", "platform": "web"})
+    r = await client.post(
+        f"/api/v1/webshare?to_device_id={d.json()['device']['id']}",
+        headers=auth_headers,
+        files={"file": ("big.bin", io.BytesIO(b"x" * (1024 * 1024 + 1)))})
+    assert r.status_code == 422
+    # nothing lingers — row and staged file are both gone
+    lst = await client.get("/api/v1/webshare", headers=auth_headers)
+    assert not lst.json()["outgoing"]
+
+
+@pytest.mark.anyio
 async def test_other_user_cannot_download(client, auth_headers, other_auth_headers):
     d = await client.post("/api/v1/devices/web", headers=auth_headers,
                           json={"client_id": "c-4", "name": "my phone",

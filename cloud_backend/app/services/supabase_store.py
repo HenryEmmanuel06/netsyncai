@@ -1719,6 +1719,16 @@ class SupabaseDeviceStore:
         r.raise_for_status()
         return bool(r.json())
 
+    async def expire_web_sends(self) -> list[str]:
+        now = _now().isoformat()
+        r = await self._client.patch(
+            "/web_sends",
+            params={"status": "eq.waiting", "expires_at": f"lte.{now}",
+                    "select": "id"},
+            json={"status": "expired"})
+        r.raise_for_status()
+        return [row["id"] for row in r.json()]
+
     async def web_contacts(self, user_id: str) -> list[dict]:
         ids: set[str] = set()
         # owners of shares granted to me

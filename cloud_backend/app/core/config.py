@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     # Staged web sends (phone↔phone) — server-side temp file storage
     staged_dir: str = "staged"
     web_send_ttl_days: int = 7
+    web_send_max_mb: int = 500        # per-send size cap; 0 = unlimited
 
     # AI (Phase 5)
     gemini_api_key: str = ""

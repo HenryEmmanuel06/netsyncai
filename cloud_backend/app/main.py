@@ -6,6 +6,7 @@ Phase 2 adds: pairing, agent WebSocket (/ws/agent), presence.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -49,7 +50,20 @@ async def lifespan(app: FastAPI):
     # background loop: run scheduled AI automations when they come due
     from app.services import scheduler
     scheduler.start(get_device_store())
+    # staged-send hygiene — expire overdue sends hourly + drop their files
+    from app.api.webshare import sweep_expired
+    async def _sweep():
+        while True:
+            try:
+                n = await sweep_expired(get_device_store())
+                if n:
+                    log.info("expired %d staged web send(s)", n)
+            except Exception:
+                log.exception("web-send sweep failed")
+            await asyncio.sleep(3600)
+    sweep_task = asyncio.create_task(_sweep())
     yield
+    sweep_task.cancel()
 
 
 app = FastAPI(

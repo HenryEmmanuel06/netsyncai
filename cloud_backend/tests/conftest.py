@@ -55,7 +55,7 @@ def _clean_store():
     for attr in ("_devices", "_sessions", "_pairing", "_credentials",
                  "_sync", "_shares", "_grants", "_activity",
                  "_tags", "_prefs", "_clipboard", "_clipboards",
-                 "_clipshare_rows", "_admins", "_emails"):
+                 "_clipshare_rows", "_admins", "_emails", "_web_sends"):
         if hasattr(store, attr):
             getattr(store, attr).clear()
     yield
