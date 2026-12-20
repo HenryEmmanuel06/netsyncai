@@ -336,8 +336,9 @@ function TransfersInner() {
           )}
           {!lookup && lookupTried && !lookupBusy && (
             <p className="mt-3 text-[11px] text-[var(--color-warn)]">
-              No devices found for that email — they need to share a folder
-              with you first (or sign in once so their browser registers).
+              No account with that email — check the spelling. If they
+              have an account, their devices show up here once they open
+              the app in a browser.
             </p>
           )}
           <div className="mt-4 flex gap-2">

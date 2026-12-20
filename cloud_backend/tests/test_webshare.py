@@ -46,6 +46,8 @@ async def test_send_to_self_device_and_download(client, auth_headers):
 
 @pytest.mark.anyio
 async def test_send_to_colleague_user(client, auth_headers, other_auth_headers):
+    # ensure OTHER_USER's profile row exists (any authed call creates it)
+    await client.get("/api/v1/devices", headers=other_auth_headers)
     store = get_device_store()
     # create a share relationship: TEST shares with OTHER
     dev = await store.register_web_device(
@@ -72,12 +74,26 @@ async def test_send_to_colleague_user(client, auth_headers, other_auth_headers):
 
 
 @pytest.mark.anyio
-async def test_send_to_stranger_denied(client, auth_headers):
+async def test_send_to_unknown_user_404(client, auth_headers):
+    r = await client.post(
+        "/api/v1/webshare?to_user_id=99999999-9999-9999-9999-999999999999",
+        headers=auth_headers,
+        files={"file": ("x.bin", io.BytesIO(b"x"))})
+    assert r.status_code == 404
+
+
+@pytest.mark.anyio
+async def test_send_to_any_account_works(client, auth_headers, other_auth_headers):
+    # OTHER_USER's profile exists the moment they make any authed call —
+    # they don't need to be a share counterpart to receive a send
+    await client.get("/api/v1/devices", headers=other_auth_headers)
     r = await client.post(
         "/api/v1/webshare?to_user_id=22222222-2222-2222-2222-222222222222",
         headers=auth_headers,
-        files={"file": ("x.bin", io.BytesIO(b"x"))})
-    assert r.status_code == 403
+        files={"file": ("hi.txt", io.BytesIO(b"hello"))})
+    assert r.status_code == 200, r.text
+    lst = await client.get("/api/v1/webshare", headers=other_auth_headers)
+    assert lst.json()["incoming"][0]["name"] == "hi.txt"
 
 
 @pytest.mark.anyio
@@ -97,29 +113,22 @@ async def test_size_cap(client, auth_headers, monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_lookup_finds_only_contacts(client, auth_headers, other_auth_headers):
-    # other user's browser registers → they show up once sharing exists
+async def test_lookup_resolves_any_account(client, auth_headers, other_auth_headers):
+    # other user's browser registers a web device
     await client.post("/api/v1/devices/web", headers=other_auth_headers,
                       json={"client_id": "c-6", "name": "Pixel · Chrome",
                             "platform": "web"})
-    # not a contact yet → hidden
-    r = await client.get(
-        "/api/v1/webshare/lookup?email=22222222@example.com",
-        headers=auth_headers)
-    assert r.json() == {"found": False}
-    # share a folder → becomes a contact, devices surface
-    store = get_device_store()
-    dev = await store.register_web_device(
-        "11111111-1111-1111-1111-111111111111", "c-7", "src", "web")
-    share = await store.create_shared_folder(
-        "11111111-1111-1111-1111-111111111111", dev.id, "Docs", "/docs")
-    await store.add_grant(share["id"], "22222222-2222-2222-2222-222222222222",
-                          7, "11111111-1111-1111-1111-111111111111")
+    # no share relationship needed — any account email resolves
     r = await client.get(
         "/api/v1/webshare/lookup?email=22222222@example.com",
         headers=auth_headers)
     j = r.json()
     assert j["found"] and j["devices"][0]["name"] == "Pixel · Chrome"
+    # unknown email → not found
+    r = await client.get(
+        "/api/v1/webshare/lookup?email=nobody@example.com",
+        headers=auth_headers)
+    assert r.json() == {"found": False}
 
 
 @pytest.mark.anyio

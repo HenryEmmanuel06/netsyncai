@@ -1774,3 +1774,10 @@ class SupabaseDeviceStore:
                 {"id": d["id"], "name": d["name"], "platform": d["platform"]})
         return [{"user_id": uid, "email": emails.get(uid),
                  "devices": devs_by.get(uid, [])} for uid in sorted(ids)]
+
+    async def get_email(self, user_id: str) -> str | None:
+        r = await self._client.get(
+            "/profiles", params={"id": f"eq.{user_id}", "select": "email"})
+        r.raise_for_status()
+        rows = r.json()
+        return rows[0]["email"] if rows else None

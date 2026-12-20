@@ -66,12 +66,11 @@ async def _resolve_target(
             raise http_404("device not found")
         return dev.owner_id, to_device_id
     if to_user_id:
-        if to_user_id == auth.user_id:
-            return to_user_id, None
-        contacts = await store.web_contacts(auth.user_id)
-        if any(c["user_id"] == to_user_id for c in contacts):
-            return to_user_id, None
-        raise http_403("you can only send to people you share with")
+        # any registered account is a valid send target — verified by a
+        # profiles row existing (get_email is None for unknown ids)
+        if await store.get_email(to_user_id) is None:
+            raise http_404("user not found")
+        return to_user_id, None
     raise http_422("to_device_id or to_user_id is required")
 
 
@@ -240,20 +239,17 @@ async def lookup(
     store: DeviceStore = Depends(get_device_store),
 ):
     """Recipient picker: an email → that person's web devices (and a
-    'send to account' fallback). Only share-counterparts resolve — and
-    the sender themselves — so this can't be used as a user directory."""
+    'send to account' fallback). Any registered account resolves."""
     email = email.strip().lower()
-    for c in await store.web_contacts(auth.user_id):
-        if (c.get("email") or "").lower() == email:
-            return {"found": True, "user_id": c["user_id"],
-                    "email": c["email"], "devices": c["devices"]}
-    if email == (auth.email or "").lower():
-        devs = [{"id": d.id, "name": d.name, "platform": d.platform}
-                for d in await store.list_devices(auth.user_id)
-                if d.platform == "web" and d.revoked_at is None]
-        return {"found": True, "user_id": auth.user_id,
-                "email": auth.email, "devices": devs, "self": True}
-    return {"found": False}
+    uid = await store.resolve_user(email)
+    if not uid:
+        return {"found": False}
+    devs = [{"id": d.id, "name": d.name, "platform": d.platform}
+            for d in await store.list_devices(uid)
+            if d.platform == "web" and d.revoked_at is None]
+    return {"found": True, "user_id": uid,
+            "email": await store.get_email(uid) or email,
+            "devices": devs, "self": uid == auth.user_id}
 
 
 @router.get("/webshare/{send_id}/download")

@@ -456,6 +456,7 @@ class InMemoryDeviceStore:
     async def web_contacts(self, user_id: str) -> list[dict]:
         """Share-counterpart users — [{user_id, email, devices:[…web…]}]."""
         ...
+    async def get_email(self, user_id: str) -> str | None: ...
 
     # ── file tags + preferences ──
 
@@ -982,7 +983,11 @@ class InMemoryDeviceStore:
         try:
             return str(uuid.UUID(subject))
         except ValueError:
-            return None
+            pass
+        for uid, email in self._emails.items():
+            if email.lower() == subject.lower():
+                return uid
+        return None
 
     # ── access requests + blocking ────────────────────────────────────────
 
@@ -1458,3 +1463,6 @@ class InMemoryDeviceStore:
             out.append({'user_id': uid, 'email': self._emails.get(uid),
                         'devices': devs})
         return out
+
+    async def get_email(self, user_id: str) -> str | None:
+        return self._emails.get(user_id)
