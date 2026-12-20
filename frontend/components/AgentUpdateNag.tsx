@@ -22,8 +22,11 @@ export function AgentUpdateNag({ devices }: { devices: Device[] }) {
   const dl = useAgentDownload();
   const [dismissedPage, setDismissedPage] = useState<string | null>(null);
 
+  // web devices have no agent — "web" semver-parses as ancient and would
+  // falsely nag a phone to download a desktop installer
   const outdated = devices.filter(
-    (d) => d.agent_version && isVersionOutdated(d.agent_version, latest.tag));
+    (d) => d.platform !== "web" && d.agent_version
+        && isVersionOutdated(d.agent_version, latest.tag));
 
   // dismiss resets per-page — next navigation re-opens it
   useEffect(() => setDismissedPage(null), [pathname]);

@@ -685,7 +685,7 @@ export default function DevicesPage() {
                   <div className="min-w-0">
                     <dt className="text-[var(--color-text-faint)]">Agent version</dt>
                     <dd className="mt-0.5 truncate tabular-nums text-[var(--color-text)]">
-                      {d.agent_version ? `v${d.agent_version}` : "—"}
+                      {d.platform === "web" ? "—" : d.agent_version ? `v${d.agent_version}` : "—"}
                     </dd>
                   </div>
                   <div className="col-span-2 min-w-0">
@@ -694,10 +694,17 @@ export default function DevicesPage() {
                   </div>
                 </dl>
 
-                {on && <div className="mx-5"><DriveStats deviceId={d.id} token={token!} /></div>}
+                {on && d.platform !== "web" && (
+                  <div className="mx-5"><DriveStats deviceId={d.id} token={token!} /></div>
+                )}
 
                 <div className="flex-1" />
                 <div className="mt-5 flex flex-wrap items-center gap-1.5 border-t border-[var(--color-border)] px-3 py-2.5">
+                  {d.platform === "web" ? (
+                    <span className="flex-1 text-[12px] text-[var(--color-text-faint)]">
+                      Browser device — files reach it through staged sends, no browsing or screens.
+                    </span>
+                  ) : (<>
                   <button className="btn btn-ghost flex-1 basis-[48%] justify-center !px-2.5 !py-1.5 text-[13px] disabled:opacity-50 sm:flex-none sm:basis-auto"
                     disabled={!on} onClick={() => setManage(d)}
                     title={!on ? "Computer is offline" : "Manage shared folders"}>
@@ -713,6 +720,7 @@ export default function DevicesPage() {
                     title={!on ? "Computer is offline" : "Offer your screen to a colleague"}>
                     <Share2 size={14} /> Share
                   </button>
+                  </>)}
                   <button title="Remove device" aria-label="Remove device" onClick={() => setRevoking(d)}
                     className="inline-flex flex-1 basis-[48%] items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-[var(--color-text-dim)] transition-colors hover:bg-[rgba(248,113,113,0.1)] hover:text-[var(--color-danger)] sm:ml-auto sm:flex-none sm:basis-auto">
                     <Trash2 size={14} /> Remove

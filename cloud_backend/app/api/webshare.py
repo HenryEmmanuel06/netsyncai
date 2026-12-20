@@ -233,6 +233,29 @@ async def contacts(
     return {"contacts": await store.web_contacts(auth.user_id)}
 
 
+@router.get("/webshare/lookup")
+async def lookup(
+    email: str,
+    auth: AuthContext = Depends(current_auth),
+    store: DeviceStore = Depends(get_device_store),
+):
+    """Recipient picker: an email → that person's web devices (and a
+    'send to account' fallback). Only share-counterparts resolve — and
+    the sender themselves — so this can't be used as a user directory."""
+    email = email.strip().lower()
+    for c in await store.web_contacts(auth.user_id):
+        if (c.get("email") or "").lower() == email:
+            return {"found": True, "user_id": c["user_id"],
+                    "email": c["email"], "devices": c["devices"]}
+    if email == (auth.email or "").lower():
+        devs = [{"id": d.id, "name": d.name, "platform": d.platform}
+                for d in await store.list_devices(auth.user_id)
+                if d.platform == "web" and d.revoked_at is None]
+        return {"found": True, "user_id": auth.user_id,
+                "email": auth.email, "devices": devs, "self": True}
+    return {"found": False}
+
+
 @router.get("/webshare/{send_id}/download")
 async def download(
     send_id: str,

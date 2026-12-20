@@ -321,7 +321,8 @@ function FilesInner() {
     ]).catch(() => [null, null] as const);
     if (!devs || !shares) return null;   // keep the current list on a blip
     const list: Picker[] = [
-      ...devs.filter((d) => !d.revoked_at).map((d) => ({
+      // web devices are send targets only — there's no agent to browse
+      ...devs.filter((d) => !d.revoked_at && d.platform !== "web").map((d) => ({
         id: d.id, label: d.name, deviceId: d.id, status: d.status, startPath: "",
       })),
       ...(shares.granted ?? []).map((s) => ({

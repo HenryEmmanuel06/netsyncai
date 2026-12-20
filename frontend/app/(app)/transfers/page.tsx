@@ -8,10 +8,10 @@ import {
 } from "lucide-react";
 import { useTransfers, type Transfer } from "@/components/TransferCenter";
 import { useAuth } from "@/lib/useAuth";
-import { Dropdown, EmptyState, FileIcon, Modal, PageHeader, PageSkeleton, Spinner } from "@/components/ui";
+import { EmptyState, FileIcon, Modal, PageHeader, PageSkeleton, Spinner } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
-import { webShareDownload, webShareSend, type WebContact, type WebSend } from "@/lib/webshare";
+import { webShareDownload, webShareSend, type WebSend } from "@/lib/webshare";
 import type { Device, SyncSession } from "@/types";
 
 const TABS = [
@@ -66,9 +66,13 @@ function TransfersInner() {
   const [loaded, setLoaded] = useState(false);
   // staged sends between browsers/phones — no agent needed
   const [webSends, setWebSends] = useState<{ incoming: WebSend[]; outgoing: WebSend[] }>({ incoming: [], outgoing: [] });
-  const [contacts, setContacts] = useState<WebContact[]>([]);
   const [sendOpen, setSendOpen] = useState(false);
   const [sendFile, setSendFile] = useState<File | null>(null);
+  const [sendEmail, setSendEmail] = useState("");
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookup, setLookup] = useState<{ user_id: string; email: string | null;
+    devices: { id: string; name: string; platform: string }[]; self?: boolean } | null>(null);
+  const [lookupTried, setLookupTried] = useState(false);
   const [sendTo, setSendTo] = useState("");
   const [sendBusy, setSendBusy] = useState(false);
   const [sendMsg, setSendMsg] = useState<string | null>(null);
@@ -97,9 +101,6 @@ function TransfersInner() {
           .catch(() => {});
         apiFetch<{ incoming: WebSend[]; outgoing: WebSend[] }>("/api/v1/webshare", token)
           .then((w) => { if (!dead) setWebSends(w); })
-          .catch(() => {});
-        apiFetch<{ contacts: WebContact[] }>("/api/v1/webshare/contacts", token)
-          .then((c) => { if (!dead) setContacts(c.contacts); })
           .catch(() => {});
         const lives = await Promise.all(
           sessions.filter((s) => s.state === "active").map((s) =>
@@ -169,6 +170,22 @@ function TransfersInner() {
     failed: webSends.incoming.concat(webSends.outgoing).filter((s) => s.status === "expired").length,
   } as Record<string, number>;
 
+  async function lookupRecipient() {
+    if (!sendEmail.trim() || !token) return;
+    setLookupBusy(true); setLookup(null); setLookupTried(false); setSendTo("");
+    try {
+      const r = await apiFetch<{
+        found: boolean; user_id?: string; email?: string | null;
+        devices?: { id: string; name: string; platform: string }[];
+        self?: boolean;
+      }>(`/api/v1/webshare/lookup?email=${encodeURIComponent(sendEmail.trim())}`, token);
+      if (r.found) setLookup({ user_id: r.user_id!, email: r.email ?? null,
+                               devices: r.devices ?? [], self: r.self });
+    } catch { /* treated as not-found */ }
+    setLookupTried(true);
+    setLookupBusy(false);
+  }
+
   async function doWebSend() {
     if (!sendFile || !sendTo || !token) return;
     setSendBusy(true); setSendMsg(null);
@@ -178,6 +195,7 @@ function TransfersInner() {
         : { to_user_id: sendTo.slice(5) };
       await webShareSend(token, sendFile, target);
       setSendOpen(false); setSendFile(null); setSendTo("");
+      setSendEmail(""); setLookup(null); setLookupTried(false);
       setSendMsg("Sent — they'll see it in Transfers");
     } catch (e) {
       setSendMsg(e instanceof Error ? e.message : "send failed");
@@ -277,29 +295,49 @@ function TransfersInner() {
             </span>
             {sendFile && <span className="text-[11px] text-[var(--color-text-faint)]">{formatBytes(sendFile.size)}</span>}
           </button>
-          <div className="mt-3">
-            <Dropdown value={sendTo} onChange={setSendTo}
-              placeholder="Send to…"
-              options={contacts.flatMap((c) => [
-                ...c.devices.map((d) => ({
-                  value: `dev:${d.id}`,
-                  label: d.name,
-                  hint: c.email ?? "",
-                  group: c.email ?? "contact",
-                  icon: <Smartphone size={14} className="text-[var(--color-text-dim)]" />,
-                })),
-                {
-                  value: `user:${c.user_id}`,
-                  label: `${c.email ?? "contact"} (any device)`,
-                  group: c.email ?? "contact",
-                  icon: <Smartphone size={14} className="text-[var(--color-text-dim)]" />,
-                },
-              ])} />
+          <div className="mt-3 flex gap-2">
+            <input className="input min-w-0 flex-1" type="email"
+              placeholder="Recipient's email…"
+              value={sendEmail}
+              onChange={(e) => { setSendEmail(e.target.value); setLookup(null); setLookupTried(false); setSendTo(""); }}
+              onKeyDown={(e) => e.key === "Enter" && lookupRecipient()} />
+            <button className="btn btn-ghost shrink-0" disabled={lookupBusy || !sendEmail.trim()}
+              onClick={lookupRecipient}>
+              {lookupBusy ? <Spinner size={14} /> : "Find"}
+            </button>
           </div>
-          {contacts.length === 0 && (
-            <p className="mt-2 text-[11px] text-[var(--color-text-faint)]">
-              No contacts yet — share a folder with someone first and they'll
-              appear here.
+          {lookup && (
+            <div className="mt-3 space-y-1.5">
+              {lookup.devices.map((d) => (
+                <button key={d.id}
+                  onClick={() => setSendTo(`dev:${d.id}`)}
+                  className={`flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition-colors ${
+                    sendTo === `dev:${d.id}`
+                      ? "border-[var(--color-accent)] bg-[rgba(139,92,246,0.08)]"
+                      : "border-[var(--color-border)] hover:border-[var(--color-accent)]"}`}>
+                  <Smartphone size={15} className="shrink-0 text-[var(--color-text-dim)]" />
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{d.name}</span>
+                  {sendTo === `dev:${d.id}` && <Check size={14} className="shrink-0 text-[var(--color-accent)]" />}
+                </button>
+              ))}
+              <button
+                onClick={() => setSendTo(`user:${lookup.user_id}`)}
+                className={`flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition-colors ${
+                  sendTo === `user:${lookup.user_id}`
+                    ? "border-[var(--color-accent)] bg-[rgba(139,92,246,0.08)]"
+                    : "border-[var(--color-border)] hover:border-[var(--color-accent)]"}`}>
+                <Send size={15} className="shrink-0 text-[var(--color-text-dim)]" />
+                <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
+                  {lookup.self ? "My account — any of my devices" : `${lookup.email} — any device`}
+                </span>
+                {sendTo === `user:${lookup.user_id}` && <Check size={14} className="shrink-0 text-[var(--color-accent)]" />}
+              </button>
+            </div>
+          )}
+          {!lookup && lookupTried && !lookupBusy && (
+            <p className="mt-3 text-[11px] text-[var(--color-warn)]">
+              No devices found for that email — they need to share a folder
+              with you first (or sign in once so their browser registers).
             </p>
           )}
           <div className="mt-4 flex gap-2">

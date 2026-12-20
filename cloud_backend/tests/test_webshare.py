@@ -97,6 +97,32 @@ async def test_size_cap(client, auth_headers, monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_lookup_finds_only_contacts(client, auth_headers, other_auth_headers):
+    # other user's browser registers → they show up once sharing exists
+    await client.post("/api/v1/devices/web", headers=other_auth_headers,
+                      json={"client_id": "c-6", "name": "Pixel · Chrome",
+                            "platform": "web"})
+    # not a contact yet → hidden
+    r = await client.get(
+        "/api/v1/webshare/lookup?email=22222222@example.com",
+        headers=auth_headers)
+    assert r.json() == {"found": False}
+    # share a folder → becomes a contact, devices surface
+    store = get_device_store()
+    dev = await store.register_web_device(
+        "11111111-1111-1111-1111-111111111111", "c-7", "src", "web")
+    share = await store.create_shared_folder(
+        "11111111-1111-1111-1111-111111111111", dev.id, "Docs", "/docs")
+    await store.add_grant(share["id"], "22222222-2222-2222-2222-222222222222",
+                          7, "11111111-1111-1111-1111-111111111111")
+    r = await client.get(
+        "/api/v1/webshare/lookup?email=22222222@example.com",
+        headers=auth_headers)
+    j = r.json()
+    assert j["found"] and j["devices"][0]["name"] == "Pixel · Chrome"
+
+
+@pytest.mark.anyio
 async def test_other_user_cannot_download(client, auth_headers, other_auth_headers):
     d = await client.post("/api/v1/devices/web", headers=auth_headers,
                           json={"client_id": "c-4", "name": "my phone",

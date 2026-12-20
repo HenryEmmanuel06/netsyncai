@@ -740,6 +740,9 @@ class InMemoryDeviceStore:
     async def reset_presence(self) -> int:
         n = 0
         for d in self._devices.values():
+            # web devices have no agent socket — a restart can't drop them
+            if d.get("platform") == "web":
+                continue
             if d["status"] != "offline":
                 d["status"] = "offline"
                 n += 1

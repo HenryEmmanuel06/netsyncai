@@ -706,8 +706,11 @@ class SupabaseDeviceStore:
     async def reset_presence(self) -> int:
         """Every socket died with the previous process — clear whatever
         presence it left behind so agents re-announce on reconnect."""
+        # web devices have no socket to resurrect — their "presence" is
+        # just a send target, so a restart must never mark them offline
         r = await self._client.patch(
-            "/devices", params={"status": "neq.offline"},
+            "/devices", params={"status": "neq.offline",
+                                "platform": "neq.web"},
             json={"status": "offline"})
         r.raise_for_status()
         n = len(r.json())
