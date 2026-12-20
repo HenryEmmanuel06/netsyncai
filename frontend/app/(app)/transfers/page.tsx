@@ -11,7 +11,7 @@ import { useAuth } from "@/lib/useAuth";
 import { EmptyState, FileIcon, Modal, PageHeader, PageSkeleton, Spinner } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
-import { webShareDownload, webShareSend, type WebSend } from "@/lib/webshare";
+import { webDeviceId, webShareDownload, webShareSend, type WebSend } from "@/lib/webshare";
 import type { Device, SyncSession } from "@/types";
 
 const TABS = [
@@ -99,7 +99,8 @@ function TransfersInner() {
         apiFetch<{ history: HistoryRow[] }>("/api/v1/transfer-history", token)
           .then((h) => { if (!dead) setHist(h.history); })
           .catch(() => {});
-        apiFetch<{ incoming: WebSend[]; outgoing: WebSend[] }>("/api/v1/webshare", token)
+        apiFetch<{ incoming: WebSend[]; outgoing: WebSend[] }>(
+          `/api/v1/webshare${webDeviceId() ? `?device_id=${webDeviceId()}` : ""}`, token)
           .then((w) => { if (!dead) setWebSends(w); })
           .catch(() => {});
         const lives = await Promise.all(

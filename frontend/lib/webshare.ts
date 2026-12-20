@@ -22,27 +22,39 @@ export interface WebContact {
   devices: { id: string; name: string; platform: string }[];
 }
 
-const CLIENT_KEY = "netsync:webdevice";
+const DEVICE_ID_KEY = "netsync:webdevice:id";
 
-/** A stable per-browser id so re-opens re-register the same "device". */
+/** One device per FORM FACTOR, not per browser — every desktop browser
+ *  on a user's machines shares "web:desktop", every phone "web:mobile",
+ *  every tablet "web:tablet". A send to "their iPhone" reaches any of
+ *  their phones; we don't mint a device row per tab/browser they open. */
+export function webFormFactor(): "mobile" | "tablet" | "desktop" {
+  const ua = navigator.userAgent;
+  // iPadOS masquerades as Macintosh but advertises multi-touch
+  if (/iPad/i.test(ua)
+      || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1)
+      || (/Android/i.test(ua) && !/Mobile/i.test(ua))) return "tablet";
+  if (/iPhone|Android|Mobile/i.test(ua)) return "mobile";
+  return "desktop";
+}
+
 export function webClientId(): string {
-  let id = localStorage.getItem(CLIENT_KEY);
-  if (!id) {
-    id = crypto.randomUUID();
-    localStorage.setItem(CLIENT_KEY, id);
-  }
-  return id;
+  return `web:${webFormFactor()}`;
 }
 
 export function webDeviceName(): string {
   const ua = navigator.userAgent;
-  const os = /iPhone|iPad/i.test(ua) ? "iPhone"
-    : /Android/i.test(ua) ? "Android"
-    : /Windows/i.test(ua) ? "Windows"
-    : /Mac/i.test(ua) ? "Mac" : "Linux";
-  const br = /Edg/i.test(ua) ? "Edge" : /Firefox/i.test(ua) ? "Firefox"
-    : /Chrome/i.test(ua) ? "Chrome" : /Safari/i.test(ua) ? "Safari" : "Browser";
-  return `${os} · ${br}`;
+  const ff = webFormFactor();
+  if (ff === "tablet") return /iPad|Macintosh/i.test(ua) ? "iPad · Browser" : "Android · Tablet";
+  if (ff === "mobile") return /iPhone/i.test(ua) ? "iPhone · Browser" : "Android · Phone";
+  const os = /Windows/i.test(ua) ? "Windows" : /Mac/i.test(ua) ? "Mac" : "Linux";
+  return `${os} · Browser`;
+}
+
+/** The server-assigned device id for THIS browser class — set after
+ *  registration, used to filter device-scoped sends. */
+export function webDeviceId(): string | null {
+  return localStorage.getItem(DEVICE_ID_KEY);
 }
 
 /** Announce this browser as a platform='web' device — a named target
@@ -58,6 +70,7 @@ export async function registerWebDevice(token: string) {
           platform: "web",
         }),
       });
+    localStorage.setItem(DEVICE_ID_KEY, r.device.id);
     return r.device;
   } catch {
     return null;
@@ -103,7 +116,9 @@ export async function webSharePull(
 export async function webShareDownload(
   token: string, send: WebSend,
 ): Promise<Blob> {
-  const res = await fetch(`${API_URL}/api/v1/webshare/${send.id}/download`, {
+  const dev = webDeviceId();
+  const q = dev ? `?device_id=${dev}` : "";
+  const res = await fetch(`${API_URL}/api/v1/webshare/${send.id}/download${q}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) {

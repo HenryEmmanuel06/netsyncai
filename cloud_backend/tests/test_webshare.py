@@ -97,6 +97,43 @@ async def test_send_to_any_account_works(client, auth_headers, other_auth_header
 
 
 @pytest.mark.anyio
+async def test_device_scoped_send_hidden_elsewhere(client, auth_headers, other_auth_headers):
+    # recipient registers a phone + a desktop browser
+    phone = await client.post("/api/v1/devices/web", headers=other_auth_headers,
+                              json={"client_id": "web:mobile", "name": "iPhone",
+                                    "platform": "web"})
+    desk = await client.post("/api/v1/devices/web", headers=other_auth_headers,
+                             json={"client_id": "web:desktop", "name": "PC",
+                                   "platform": "web"})
+    phone_id, desk_id = phone.json()["device"]["id"], desk.json()["device"]["id"]
+    # two sends: one scoped to the phone, one to the whole account
+    for target in (f"to_device_id={phone_id}", "to_user_id=22222222-2222-2222-2222-222222222222"):
+        r = await client.post(f"/api/v1/webshare?{target}", headers=auth_headers,
+                              files={"file": ("f.bin", io.BytesIO(b"x"))})
+        assert r.status_code == 200, r.text
+    # phone view: sees both; desktop view: only the account-level one
+    lst = await client.get(f"/api/v1/webshare?device_id={phone_id}",
+                           headers=other_auth_headers)
+    assert len(lst.json()["incoming"]) == 2
+    lst = await client.get(f"/api/v1/webshare?device_id={desk_id}",
+                           headers=other_auth_headers)
+    inc = lst.json()["incoming"]
+    assert len(inc) == 1 and inc[0]["to_device_id"] is None
+    # and the scoped send can't be downloaded from the wrong device
+    scoped = next(s for s in (await client.get(
+        f"/api/v1/webshare?device_id={phone_id}",
+        headers=other_auth_headers)).json()["incoming"] if s["to_device_id"])
+    dl = await client.get(
+        f"/api/v1/webshare/{scoped['id']}/download?device_id={desk_id}",
+        headers=other_auth_headers)
+    assert dl.status_code == 404
+    dl = await client.get(
+        f"/api/v1/webshare/{scoped['id']}/download?device_id={phone_id}",
+        headers=other_auth_headers)
+    assert dl.status_code == 200
+
+
+@pytest.mark.anyio
 async def test_size_cap(client, auth_headers, monkeypatch):
     from app.core.config import settings
     monkeypatch.setattr(settings, "web_send_max_mb", 1)

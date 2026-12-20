@@ -211,6 +211,7 @@ async def pull_and_send(
 
 @router.get("/webshare")
 async def list_sends(
+    device_id: str | None = None,
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
@@ -219,7 +220,12 @@ async def list_sends(
     await sweep_expired(store)
     rows = await store.list_web_sends(auth.user_id)
     return {
-        "incoming": [r for r in rows if r["to_user"] == auth.user_id],
+        # device-scoped sends only surface on the device they were
+        # addressed to; account-level sends (no to_device_id) show
+        # everywhere. No device_id yet → show everything rather than hide.
+        "incoming": [r for r in rows if r["to_user"] == auth.user_id
+                     and (not device_id or not r["to_device_id"]
+                          or r["to_device_id"] == device_id)],
         "outgoing": [r for r in rows if r["from_user"] == auth.user_id],
     }
 
@@ -255,12 +261,19 @@ async def lookup(
 @router.get("/webshare/{send_id}/download")
 async def download(
     send_id: str,
+    device_id: str | None = None,
     auth: AuthContext = Depends(current_auth),
     store: DeviceStore = Depends(get_device_store),
 ):
     send = await store.get_web_send(send_id)
     if not send or (send["to_user"] != auth.user_id
                     and send["from_user"] != auth.user_id):
+        raise http_404("send not found")
+    # a device-scoped send can only be pulled by the device it was
+    # addressed to (a missing device_id means the browser never
+    # registered — don't lock them out of their own file)
+    if (send["to_device_id"] and send["to_user"] == auth.user_id
+            and device_id and send["to_device_id"] != device_id):
         raise http_404("send not found")
     path = _staged_path(send["id"])
     if not path.exists():
