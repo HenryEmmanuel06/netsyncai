@@ -426,11 +426,11 @@ function SyncTransferRow({ r }: { r: SyncRow }) {
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <FileIcon name={t.name} size={14} />
-          <span className="truncate text-sm font-medium">{t.name || t.rel_path}</span>
-          <span className="badge badge-gray">
+          <span className="min-w-0 truncate text-sm font-medium">{t.name || t.rel_path}</span>
+          <span className="badge badge-gray min-w-0 truncate">
             {incoming ? `receiving on ${r.deviceName}` : `sending from ${r.deviceName}`}
           </span>
-          <span className="badge badge-purple">sync</span>
+          <span className="badge badge-purple shrink-0">sync</span>
         </div>
         <div className="mt-1.5 flex items-center gap-3">
           {active ? (
@@ -473,8 +473,8 @@ function Row({ t, onCancel, onDismiss }: { t: Transfer; onCancel: () => void; on
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <FileIcon name={t.name} size={14} />
-          <span className="truncate text-sm font-medium">{t.name}</span>
-          <span className="badge badge-gray capitalize">{t.direction === "down" ? "download" : "upload"}</span>
+          <span className="min-w-0 truncate text-sm font-medium">{t.name}</span>
+          <span className="badge badge-gray shrink-0 capitalize">{t.direction === "down" ? "download" : "upload"}</span>
         </div>
         <div className="mt-1.5 flex items-center gap-3">
           {t.status === "active" ? (
@@ -528,15 +528,15 @@ function HistoryRowView({ h, srcName, incoming, token }: {
         <Icon size={16} />
       </span>
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
           <FileIcon name={h.name} size={14} />
-          <span className="truncate text-sm font-medium">{h.name}</span>
-          {incoming && <span className="badge badge-green">incoming</span>}
-          {h.mode === "lan" && <span className="badge badge-purple">PC-to-PC</span>}
-          {h.mode === "relay" && <span className="badge badge-gray">cloud relay</span>}
-          {h.mode === "browser-down" && <span className="badge badge-gray">download</span>}
-          {h.mode === "browser-up" && <span className="badge badge-gray">upload</span>}
-          {waiting && <span className="badge badge-gray">queued</span>}
+          <span className="min-w-0 truncate text-sm font-medium">{h.name}</span>
+          {incoming && <span className="badge badge-green shrink-0">incoming</span>}
+          {h.mode === "lan" && <span className="badge badge-purple shrink-0">PC-to-PC</span>}
+          {h.mode === "relay" && <span className="badge badge-gray shrink-0">cloud relay</span>}
+          {h.mode === "browser-down" && <span className="badge badge-gray shrink-0">download</span>}
+          {h.mode === "browser-up" && <span className="badge badge-gray shrink-0">upload</span>}
+          {waiting && <span className="badge badge-gray shrink-0">queued</span>}
         </div>
         <div className="mt-1.5 flex items-center gap-3">
           {active ? (
@@ -545,7 +545,7 @@ function HistoryRowView({ h, srcName, incoming, token }: {
                 style={{ width: `${pct ?? 15}%` }} />
             </div>
           ) : (
-            <span className="text-xs text-[var(--color-text-dim)]">
+            <span className="truncate text-xs text-[var(--color-text-dim)]">
               {waiting && h.dst_name
                 ? `waiting for ${h.dst_name} to come online`
                 : done ? `${formatBytes(h.received || h.size)} completed`
