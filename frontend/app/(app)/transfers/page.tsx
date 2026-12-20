@@ -157,17 +157,21 @@ function TransfersInner() {
     })();
   }, [params]);
 
-  // staged web sends — waiting = ongoing, delivered = done, expired = dead
-  const shownSends = webSends.incoming.map((s) => ({ s, incoming: true }))
+  // staged web sends — waiting = ongoing, delivered = done, expired = dead.
+  // A send to your own account appears in BOTH lists — dedupe by id,
+  // preferring the incoming view (that's the one with the Download button)
+  const seenSends = new Set<string>();
+  const allSends = webSends.incoming.map((s) => ({ s, incoming: true }))
     .concat(webSends.outgoing.map((s) => ({ s, incoming: false })))
-    .filter(({ s }) =>
-      activeTab.key === "ongoing" ? s.status === "waiting"
-        : activeTab.key === "completed" ? s.status === "delivered"
-        : s.status === "expired");
+    .filter(({ s }) => !seenSends.has(s.id) && !!seenSends.add(s.id));
+  const shownSends = allSends.filter(({ s }) =>
+    activeTab.key === "ongoing" ? s.status === "waiting"
+      : activeTab.key === "completed" ? s.status === "delivered"
+      : s.status === "expired");
   const sendCounts = {
-    ongoing: webSends.incoming.concat(webSends.outgoing).filter((s) => s.status === "waiting").length,
-    completed: webSends.incoming.concat(webSends.outgoing).filter((s) => s.status === "delivered").length,
-    failed: webSends.incoming.concat(webSends.outgoing).filter((s) => s.status === "expired").length,
+    ongoing: allSends.filter(({ s }) => s.status === "waiting").length,
+    completed: allSends.filter(({ s }) => s.status === "delivered").length,
+    failed: allSends.filter(({ s }) => s.status === "expired").length,
   } as Record<string, number>;
 
   async function lookupRecipient() {
@@ -371,34 +375,34 @@ function WebSendRow({ s, incoming, token }: { s: WebSend; incoming: boolean; tok
     setBusy(false);
   }
   return (
-    <div className="flex items-center gap-4 px-4 py-3.5">
-      <span className={`flex h-9 w-9 items-center justify-center rounded-lg ${
+    <div className="flex flex-wrap items-center gap-3 px-4 py-3.5 sm:gap-4">
+      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
         waiting ? "bg-[rgba(139,92,246,0.14)] text-[var(--color-accent)]"
           : s.status === "delivered" ? "bg-[rgba(52,211,153,0.12)] text-[var(--color-online)]"
           : "bg-[var(--color-surface-2)] text-[var(--color-text-dim)]"}`}>
         {s.status === "delivered" ? <Check size={16} /> : waiting ? <Icon size={16} /> : <Clock size={16} />}
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 basis-[200px]">
         <div className="flex items-center gap-2">
           <FileIcon name={s.name} size={14} />
           <span className="truncate text-sm font-medium">{s.name}</span>
-          <span className="badge badge-purple">phone</span>
-          <span className="badge badge-gray">
+          <span className="badge badge-purple shrink-0">phone</span>
+          <span className="badge badge-gray min-w-0 truncate">
             {incoming ? `from ${s.from_email ?? "colleague"}` : `to ${s.to_email ?? "colleague"}`}
           </span>
         </div>
-        <div className="mt-1 text-xs text-[var(--color-text-dim)]">
+        <div className="mt-1 truncate text-xs text-[var(--color-text-dim)]">
           {waiting
             ? (incoming ? `${formatBytes(s.size)} waiting — download to keep it` : `${formatBytes(s.size)} waiting for download`)
             : s.status === "delivered" ? "delivered" : "expired"}
         </div>
       </div>
       {incoming && waiting && (
-        <button className="btn btn-primary shrink-0" disabled={busy} onClick={save}>
-          {busy ? <Spinner size={14} /> : <Download size={14} />} Download
+        <button className="btn btn-primary !px-3 !py-1.5 text-xs shrink-0" disabled={busy} onClick={save}>
+          {busy ? <Spinner size={13} /> : <Download size={13} />} Download
         </button>
       )}
-      <div className="w-24 shrink-0 text-right text-xs text-[var(--color-text-dim)]">
+      <div className="hidden w-24 shrink-0 text-right text-xs text-[var(--color-text-dim)] sm:block">
         {formatBytes(s.size)}
       </div>
     </div>
@@ -447,7 +451,7 @@ function SyncTransferRow({ r }: { r: SyncRow }) {
           </span>
         </div>
       </div>
-      <div className="w-24 shrink-0 text-right text-xs text-[var(--color-text-dim)]">
+      <div className="hidden w-24 shrink-0 text-right text-xs text-[var(--color-text-dim)] sm:block">
         {active ? (pct !== null ? `${pct}%` : formatBytes(t.received))
                 : formatBytes(t.received || t.size)}
       </div>
@@ -487,7 +491,7 @@ function Row({ t, onCancel, onDismiss }: { t: Transfer; onCancel: () => void; on
           )}
         </div>
       </div>
-      <div className="w-24 shrink-0 text-right text-xs text-[var(--color-text-dim)]">
+      <div className="hidden w-24 shrink-0 text-right text-xs text-[var(--color-text-dim)] sm:block">
         {t.status === "active" ? (pct !== null ? `${pct}%` : formatBytes(t.received)) : formatBytes(t.received || t.size)}
       </div>
       {t.status === "active" ? (
@@ -557,7 +561,7 @@ function HistoryRowView({ h, srcName, incoming, token }: {
           </span>
         </div>
       </div>
-      <div className="w-24 shrink-0 text-right text-xs text-[var(--color-text-dim)]">
+      <div className="hidden w-24 shrink-0 text-right text-xs text-[var(--color-text-dim)] sm:block">
         {active ? (pct !== null ? `${pct}%` : formatBytes(h.received))
                 : formatBytes(h.received || h.size)}
       </div>
