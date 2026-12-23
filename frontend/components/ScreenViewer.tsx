@@ -135,6 +135,10 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
   const navHold = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** nav mode: last two-finger midpoint → remote scroll delta */
   const navMid = useRef<{ x: number; y: number } | null>(null);
+  /** nav mode: latched two-finger intent — decided once clear, not by
+   *  jitter. >8% distance change = pinch zoom; >14px midpoint drift
+   *  with stable distance = remote scroll. */
+  const navGesture = useRef<"pinch" | "scroll" | null>(null);
   /** docked mini-window (Chrome's document Picture-in-Picture) — keeps the
    *  screen visible while the viewer browses other tabs */
   const [docked, setDocked] = useState(false);
@@ -461,6 +465,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
       };
       navTap.current = null;
       navMid.current = null;
+      navGesture.current = null;
       if (navHold.current) { clearTimeout(navHold.current); navHold.current = null; }
     } else if (navPts.current.size === 1) {
       navTap.current = { x: e.clientX, y: e.clientY, t: Date.now(), moved: false };
@@ -488,21 +493,33 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
       const [a, b] = [...navPts.current.values()];
       const d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
       const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      const zooming = Math.abs(d / p.d0 - 1) > 0.02;
-      const v = viewRef.current;
-      // pinch spread → zoom (anchored on the pinch midpoint); fingers
-      // moving together → REMOTE scroll, the view stays put
-      setV(p.s * (d / p.d0),
-           zooming ? p.x + (mx - p.mx) : v.x,
-           zooming ? p.y + (my - p.my) : v.y);
       const mid = { x: mx, y: my };
-      if (navMid.current) {
-        const sdy = (mid.y - navMid.current.y) * 2.5;
-        const sdx = (mid.x - navMid.current.x) * 2.5;
-        if (Math.abs(sdy) > 2 || Math.abs(sdx) > 2)
-          pushEvent({ t: "scroll", dx: -sdx, dy: -sdy, ...relFn() });
+
+      if (!navGesture.current) {
+        // undecided — wait for unambiguous intent. Finger spacing
+        // wobbles ±5% during any two-finger drag, so a tiny ratio
+        // threshold would falsely latch "pinch" and pan the view.
+        const zoomDelta = Math.abs(d / p.d0 - 1);
+        const midMove = Math.hypot(mx - p.mx, my - p.my);
+        if (zoomDelta > 0.08) navGesture.current = "pinch";
+        else if (midMove > 14) navGesture.current = "scroll";
+        else return;   // dead zone — nothing committed yet
+        navMid.current = mid;
       }
-      navMid.current = mid;
+
+      if (navGesture.current === "pinch") {
+        setV(p.s * (d / p.d0),
+             p.x + (mx - p.mx), p.y + (my - p.my));
+      } else {
+        // remote scroll — the view does NOT move
+        if (navMid.current) {
+          const sdy = (mid.y - navMid.current.y) * 2.5;
+          const sdx = (mid.x - navMid.current.x) * 2.5;
+          if (Math.abs(sdy) > 2 || Math.abs(sdx) > 2)
+            pushEvent({ t: "scroll", dx: -sdx, dy: -sdy, ...relFn() });
+        }
+        navMid.current = mid;
+      }
       return;
     }
     if (navPts.current.size === 1) {
@@ -522,7 +539,11 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
 
   function onNavUp(e: React.PointerEvent, relFn: () => { x: number; y: number }) {
     navPts.current.delete(e.pointerId);
-    if (navPts.current.size < 2) { pinchRef.current = null; navMid.current = null; }
+    if (navPts.current.size < 2) {
+      pinchRef.current = null;
+      navMid.current = null;
+      navGesture.current = null;
+    }
     const tap = navTap.current;
     if (tap && navPts.current.size === 0) navTap.current = null;
     if (navPts.current.size === 0 && navHold.current) {
