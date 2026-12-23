@@ -816,8 +816,7 @@ def _grab_frame(args: dict) -> dict:
     a single one when `monitor` selects it. `prev_hash` = the viewer's
     last frame fingerprint — when the screen hasn't visibly changed we
     send back ~200 bytes instead of a ~100 KB jpeg, so an idle desktop
-    costs almost nothing to watch. macOS asks for Screen Recording
-    permission on first use."""
+    costs almost nothing to watch."""
     with _DpiAware():
         return _grab_frame_inner(args)
 
@@ -877,6 +876,7 @@ def _grab_frame_inner(args: dict) -> dict:
             os.unlink(tmp)
         except Exception:
             im = ImageGrab.grab()
+        origin = (0, 0)
         cursor_pos = None
     else:
         if 0 <= idx < len(mons):
@@ -899,6 +899,9 @@ def _grab_frame_inner(args: dict) -> dict:
             origin = (min(m["l"] for m in mons),
                       min(m["t"] for m in mons)) if mons else (0, 0)
         cursor_pos = _draw_cursor(im, origin, tinted=bool(args.get("control")))
+    # fingerprint the visible content at tiny res — catches window/text
+    # changes, ignores compression noise. The cursor position goes in too,
+    # or a moving pointer on a static desktop would look "unchanged".
     # reduce() is an integer box-average, ~4x cheaper than resize(), and
     # still catches a single typed character (it shifts a block's average)
     small = im.reduce(max(1, im.width // 120))
@@ -947,6 +950,10 @@ async def op_screenshot(ctx: AgentContext, args: dict) -> dict:
 
 
 # ── remote input injection ───────────────────────────────────────────────────
+# The viewer sends pointer/key events in *capture-image* pixels plus the
+# monitor index that produced the frame; we map them back onto the virtual
+# desktop. Consent already happened in the cloud — if this op runs, the
+# owner allowed it.
 
 _WIN_HELD: set[int] = set()   # VKs held via remote keydown
 _WIN_PMODS: set[int] = set()  # VKs held via pointer/scroll event flags
