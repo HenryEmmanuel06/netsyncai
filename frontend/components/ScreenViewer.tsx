@@ -131,6 +131,10 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     s: number; x: number; y: number } | null>(null);
   const navTap = useRef<{ x: number; y: number; t: number;
     moved: boolean } | null>(null);
+  /** nav mode: hold timer → remote right-click */
+  const navHold = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** nav mode: last two-finger midpoint → remote scroll delta */
+  const navMid = useRef<{ x: number; y: number } | null>(null);
   /** docked mini-window (Chrome's document Picture-in-Picture) — keeps the
    *  screen visible while the viewer browses other tabs */
   const [docked, setDocked] = useState(false);
@@ -441,7 +445,12 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     setView(v);
   }
 
-  function onNavDown(e: React.PointerEvent) {
+  /* Nav-mode gestures: one finger = pan · pinch = zoom · two fingers
+   * moving TOGETHER = remote scroll · hold = remote right-click ·
+   * tap = remote click. Pinch vs scroll disambiguates itself: a pinch
+   * changes the finger distance, a scroll keeps it constant while the
+   * midpoint drifts — so both fall out of the same math naturally. */
+  function onNavDown(e: React.PointerEvent, relFn: () => { x: number; y: number }) {
     navPts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (navPts.current.size === 2) {
       const [a, b] = [...navPts.current.values()];
@@ -451,12 +460,24 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
         s: viewRef.current.s, x: viewRef.current.x, y: viewRef.current.y,
       };
       navTap.current = null;
+      navMid.current = null;
+      if (navHold.current) { clearTimeout(navHold.current); navHold.current = null; }
     } else if (navPts.current.size === 1) {
       navTap.current = { x: e.clientX, y: e.clientY, t: Date.now(), moved: false };
+      const img = relFn();
+      navHold.current = setTimeout(() => {
+        navHold.current = null;
+        // hold still the whole 500ms → remote right-click here
+        if (navPts.current.size === 1 && navTap.current && !navTap.current.moved) {
+          pushEvent({ t: "click", button: "right", ...img });
+          navTap.current = null;   // gesture consumed — no tap click after
+          try { navigator.vibrate?.(12); } catch { /* no vibrate API */ }
+        }
+      }, 500);
     }
   }
 
-  function onNavMove(e: React.PointerEvent) {
+  function onNavMove(e: React.PointerEvent, relFn: () => { x: number; y: number }) {
     const rec = navPts.current.get(e.pointerId);
     if (!rec) return;
     const dx = e.clientX - rec.x, dy = e.clientY - rec.y;
@@ -467,8 +488,21 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
       const [a, b] = [...navPts.current.values()];
       const d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
       const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const zooming = Math.abs(d / p.d0 - 1) > 0.02;
+      const v = viewRef.current;
+      // pinch spread → zoom (anchored on the pinch midpoint); fingers
+      // moving together → REMOTE scroll, the view stays put
       setV(p.s * (d / p.d0),
-           p.x + (mx - p.mx), p.y + (my - p.my));
+           zooming ? p.x + (mx - p.mx) : v.x,
+           zooming ? p.y + (my - p.my) : v.y);
+      const mid = { x: mx, y: my };
+      if (navMid.current) {
+        const sdy = (mid.y - navMid.current.y) * 2.5;
+        const sdx = (mid.x - navMid.current.x) * 2.5;
+        if (Math.abs(sdy) > 2 || Math.abs(sdx) > 2)
+          pushEvent({ t: "scroll", dx: -sdx, dy: -sdy, ...relFn() });
+      }
+      navMid.current = mid;
       return;
     }
     if (navPts.current.size === 1) {
@@ -478,15 +512,23 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
       if (navTap.current &&
           Math.hypot(e.clientX - navTap.current.x, e.clientY - navTap.current.y) > 10)
         navTap.current.moved = true;
+      // a deliberate move cancels the right-click hold
+      if (navHold.current && navTap.current?.moved) {
+        clearTimeout(navHold.current);
+        navHold.current = null;
+      }
     }
   }
 
   function onNavUp(e: React.PointerEvent, relFn: () => { x: number; y: number }) {
     navPts.current.delete(e.pointerId);
-    if (navPts.current.size < 2) pinchRef.current = null;
+    if (navPts.current.size < 2) { pinchRef.current = null; navMid.current = null; }
     const tap = navTap.current;
-    if (tap && e.pointerId &&
-        Object.keys(navPts.current).length === 0) navTap.current = null;
+    if (tap && navPts.current.size === 0) navTap.current = null;
+    if (navPts.current.size === 0 && navHold.current) {
+      clearTimeout(navHold.current);
+      navHold.current = null;
+    }
     // a clean tap in nav mode = click the remote at that spot — that's
     // the whole point: zoom in, then hit the tiny button reliably
     if (tap && !tap.moved && Date.now() - tap.t < 500) {
@@ -941,7 +983,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 onPointerMove={(e) => {
                   if (!controlling && !navMode) return;
                   if (navModeRef.current) {
-                    onNavMove(e);
+                    onNavMove(e, () => rel(e, e.currentTarget));
                     return;
                   }
                   if (!controlling) return;
@@ -956,7 +998,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                   e.currentTarget.setPointerCapture(e.pointerId);
                   if (navModeRef.current) {
                     e.preventDefault();
-                    onNavDown(e);
+                    onNavDown(e, () => rel(e, e.currentTarget));
                     return;
                   }
                   if (!controlling) return;
