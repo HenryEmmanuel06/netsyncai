@@ -110,6 +110,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     prevVal: string;
   }>({ down: {}, scrolling: false, prevVal: "" });
   const kbRef = useRef<HTMLInputElement | null>(null);
+  const frameElRef = useRef<HTMLImageElement | null>(null);
   /** manual keyboard override — normally the REMOTE caret flag decides
    *  whether taps summon the phone keyboard; this forces it on for
    *  fields the agent can't detect */
@@ -493,6 +494,23 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
       pushEvent({ t: "up", button: "left", ...relFn() });
     }
   }
+
+  /* iOS Safari hijacks touch holds before pointer events win — its
+   * default "lift the image" highlight + callout sheet fire ~500ms in,
+   * obscuring the remote context menu and stealing the gesture.
+   * preventDefault on a NON-PASSIVE touchstart is the only reliable
+   * kill (React's synthetic listener is passive — silently ignored). */
+  useEffect(() => {
+    const el = frameElRef.current;
+    if (!el || !controlling) return;
+    const stop = (e: Event) => { e.preventDefault(); };
+    el.addEventListener("touchstart", stop, { passive: false });
+    el.addEventListener("contextmenu", stop);
+    return () => {
+      el.removeEventListener("touchstart", stop);
+      el.removeEventListener("contextmenu", stop);
+    };
+  }, [controlling, !!frame]);
 
   /* touch gesture handling — tap=click, drag=drag, hold=right-click,
    * two-finger swipe=scroll */
@@ -906,6 +924,7 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 width: "100%", height: "100%",
               }}>
               <img src={frame} alt={`${device.name} screen`}
+                ref={frameElRef}
                 style={{
                   cursor: controlling ? CTRL_CURSOR : undefined,
                   transform: `scale(${view.s}) translate(${view.x}px, ${view.y}px)`,
@@ -913,6 +932,8 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                   // iOS Safari pops its own callout sheet on hold — it
                   // cancels our pointer and steals the right-click
                   WebkitTouchCallout: "none",
+                  WebkitUserSelect: "none",
+                  WebkitTapHighlightColor: "transparent",
                 } as React.CSSProperties}
                 className="max-h-full max-w-full touch-none select-none object-contain"
                 draggable={false}
