@@ -518,12 +518,15 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
       // potential long-press → right click; tap → down/up pair below
       pushEvent({ t: "down", button: "left", ...rec.img });
       st.longPress = setTimeout(() => {
-        if (!st.scrolling && st.down[e.pointerId]) {
+        if (!st.scrolling && st.down[e.pointerId] && !rec.moved) {
+          // left held the whole hold → release it, then the right click
           pushEvent({ t: "up", button: "left", ...rec.img });
           pushEvent({ t: "click", button: "right", ...rec.img });
           delete st.down[e.pointerId];
+          // tactile "it worked" — otherwise the hold feels dead
+          try { navigator.vibrate?.(12); } catch { /* no vibrate API */ }
         }
-      }, 600);
+      }, 500);
     } else if (ids.length >= 2) {
       // second finger → cancel the left-drag, switch to scroll
       if (st.longPress) clearTimeout(st.longPress);
@@ -540,7 +543,9 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
     const rec = st.down[e.pointerId];
     if (!rec) return;
     const moved = Math.hypot(e.clientX - rec.x, e.clientY - rec.y);
-    if (moved > 8 && st.longPress) {
+    // tremor tolerance for the hold — a thumb resting on glass jitters
+    // ±10px easily; only a deliberate move kills the right-click timer
+    if (moved > 16 && st.longPress) {
       clearTimeout(st.longPress);
       st.longPress = undefined;
     }
@@ -905,7 +910,10 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                   cursor: controlling ? CTRL_CURSOR : undefined,
                   transform: `scale(${view.s}) translate(${view.x}px, ${view.y}px)`,
                   transformOrigin: "center",
-                }}
+                  // iOS Safari pops its own callout sheet on hold — it
+                  // cancels our pointer and steals the right-click
+                  WebkitTouchCallout: "none",
+                } as React.CSSProperties}
                 className="max-h-full max-w-full touch-none select-none object-contain"
                 draggable={false}
                 onContextMenu={(e) => e.preventDefault()}
@@ -971,8 +979,19 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
                 /* no onDoubleClick needed — the down/up pairs above let
                  * the remote OS detect the double-click itself */
                 onPointerCancel={(e) => {
+                  // the browser stole the gesture (scroll, callout,
+                  // system sheet) — release whatever was remotely held
+                  // or the remote mouse stays pinned down forever
                   const st = touchState.current;
+                  if (st.longPress) { clearTimeout(st.longPress); st.longPress = undefined; }
+                  if (st.down[e.pointerId] && !st.scrolling)
+                    pushEvent({ t: "up", button: "left",
+                                ...st.down[e.pointerId].img });
                   delete st.down[e.pointerId];
+                  if (!Object.keys(st.down).length) {
+                    st.scrolling = false;
+                    st.lastMid = undefined;
+                  }
                 }}
                 onWheel={(e) => {
                   if (!controlling) return;
@@ -1073,11 +1092,15 @@ export function ScreenViewer({ device, token, onClose, sessionId }: {
 
       <div className="border-t border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 sm:px-4">
         <p className="truncate text-[11px] text-[var(--color-text-faint)]">
-          view only · nothing is controlled
-          <span className="hidden sm:inline">
-            {" "}· idle frames are skipped so a still screen costs almost nothing
-            {" "}· closing just leaves; End session stops the share
-          </span>
+          {controlling
+            ? "tap = click · hold = right-click · two fingers = scroll"
+            : "view only · nothing is controlled"}
+          {!controlling && (
+            <span className="hidden sm:inline">
+              {" "}· idle frames are skipped so a still screen costs almost nothing
+              {" "}· closing just leaves; End session stops the share
+            </span>
+          )}
         </p>
       </div>
 
