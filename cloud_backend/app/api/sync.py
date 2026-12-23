@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, status
 
 from app.api.deps import current_auth, get_device_store
 from app.errors import http_404, http_409, http_422
-from app.protocol import PERM_START_SYNC
+from app.networking.connections import manager
+from app.protocol import PERM_START_SYNC, Envelope, MessageType
 from app.orchestration.dispatcher import CommandFailed, DeviceOffline, dispatch
 from app.schemas.sync import (
     SyncAcceptRequest, SyncCreateRequest, SyncSessionResponse,
@@ -22,6 +23,32 @@ from app.services.activity import log_activity
 from app.services.device_registry import DeviceNotFound, DeviceStore
 
 router = APIRouter(prefix="/sync", tags=["sync"])
+
+
+async def _notify_sync_request(
+    store: DeviceStore, target_user_id: str, session: dict,
+    requester_email: str | None,
+) -> None:
+    """Wake the colleague's desktop: every online (non-web) device gets a
+    screen.notify with kind='sync_request' — the agent turns it into a
+    toast that opens the web app's Sync page on click."""
+    try:
+        for dev in await store.list_devices(target_user_id):
+            if dev.revoked_at or dev.platform == "web":
+                continue
+            if not manager.is_connected(dev.id):
+                continue
+            await manager.send(dev.id, Envelope(
+                type=MessageType.SCREEN_NOTIFY,
+                payload={
+                    "kind": "sync_request",
+                    "session_id": session["id"],
+                    "viewer_email": requester_email,
+                    "session_name": session.get("name") or "a folder",
+                },
+            ).model_dump_json())
+    except Exception:
+        pass  # a dead device list must never fail the create itself
 
 
 @router.post("", response_model=SyncSessionResponse, status_code=status.HTTP_201_CREATED)
@@ -49,6 +76,7 @@ async def create_sync(
         await log_activity(store, auth.user_id, "sync.requested",
                            target=session["name"],
                            metadata={"to": req.b_user})
+        await _notify_sync_request(store, target, session, auth.email)
         return session
 
     if not req.b_device_id or not req.b_path:
@@ -82,6 +110,11 @@ async def create_sync(
     if needs_accept:
         await log_activity(store, auth.user_id, "sync.requested",
                            target=session["name"])
+        try:
+            peer = await store.get_device_by_id(req.b_device_id)
+            await _notify_sync_request(store, peer.owner_id, session, auth.email)
+        except Exception:
+            pass
         return session
 
     await _start_agents(session, req.mode, auth.user_id, store)

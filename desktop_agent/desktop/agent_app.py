@@ -152,6 +152,8 @@ class AgentApp:
             return 0
 
         log.info("NetSync AI %s starting (data: %s)", AGENT_VERSION, self.data_dir)
+        from desktop.notifier import set_app_user_model_id
+        set_app_user_model_id()
         self.conn = connect(self.data_dir)
         self.device_name = get_setting(self.conn, "device_name")
         self.owner_email = get_setting(self.conn, "owner_email") or ""
@@ -206,7 +208,14 @@ class AgentApp:
         except ImportError:
             log.info("no tray support on this platform — windows only")
             return
+        try:
+            self._build_tray(pystray, make_icon)
+        except Exception:
+            # a broken tray must never take the whole app down — without
+            # this guard the agent dies silently AND shows offline
+            log.exception("tray icon failed to start")
 
+    def _build_tray(self, pystray, make_icon) -> None:
         item = pystray.MenuItem
         menu = pystray.Menu(
             item(lambda _: f"NetSync AI — {self.status_line()}", None, enabled=False),
@@ -252,7 +261,16 @@ class AgentApp:
             self.show_welcome(reason="This computer was removed from your NetSync "
                                      "account. Connect it again to keep using it.")
 
-    def notify(self, message: str) -> None:
+    def notify(self, message: str, url: str | None = None) -> None:
+        """Alert the user — a clickable Windows toast that opens the web
+        app when `url` is given, falling back to the tray balloon."""
+        launch = dashboard_url().rstrip("/") + url if url else None
+        try:
+            from desktop.notifier import toast
+            if toast("NetSync AI", message, launch):
+                return
+        except Exception:
+            pass
         try:
             self.tray.notify(message, "NetSync AI")
         except Exception:
@@ -278,6 +296,11 @@ class AgentApp:
         payload = payload or {}
         kind = payload.get("kind", "request")
         who = payload.get("viewer_email") or "a colleague"
+        if kind == "sync_request":
+            name = payload.get("session_name") or "a folder"
+            self.notify(f"{who} wants to sync {name} with you — "
+                        "click to respond.", url="/sync")
+            return
         if kind != "request":
             self.notify(f"{who} is watching your screen now."
                         if kind == "watching"
@@ -286,8 +309,9 @@ class AgentApp:
         self.pending_screen = payload
         self.screen_responder = responder
         who = self._screen_asker()
-        self.notify(f"{who} wants to watch your screen — "
-                    "right-click the tray icon to allow or deny.")
+        self.notify(f"{who} wants to watch your screen — click to open "
+                    "NetSync, or right-click the tray icon to allow or deny.",
+                    url="/devices")
         self._refresh_tray()
         self.root.after(5 * 60 * 1000,
                         lambda: self.post(self._expire_screen))

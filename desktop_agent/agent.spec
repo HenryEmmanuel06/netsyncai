@@ -26,6 +26,12 @@ a = Analysis(
         "conversion.converter",
         "PIL.PdfImagePlugin",
         "PIL.WebPImagePlugin",
+        # clickable toasts — winsdk is loaded dynamically by windows-toasts
+        "windows_toasts",
+        "winsdk.windows.ui.notifications",
+        "winsdk.windows.data.xml.dom",
+        "winsdk.windows.foundation",
+        "winsdk.windows.system",
     ],
     hookspath=[],
     excludes=[],
